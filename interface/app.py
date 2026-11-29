@@ -59,19 +59,15 @@ def command(name, mode="hybrid"):
     agents = mode == "hybrid"
     if name == "update":
         return ["update"] + ([] if agents else ["--rules-only"])
-    if name == "splits":
-        return ["splits", "--labels", SPLIT_LABELS] + (
-            ["--agent"] if agents else [])
     if name == "synth":
         return ["eval", "synth", "--run"] + (["--agent"] if agents else [])
     return None
 
 
-# rerun and tender: buttons removed, still named for the older commands' pages
+# rerun, tender, splits: no button any more, still named for older commands' pages
 COMMAND_NAMES = {"update": "Get new tenders", "rerun": "Re-run every tender",
                  "tender": "Run one tender again", "synth": "Synthetic test",
                  "splits": "Split purchases"}
-SPLIT_LABELS = "tests/split_labels.csv"
 
 
 # ------------------------------------------------------------- small parts
@@ -148,7 +144,7 @@ def known(g):
         raise HTTPException(404, "unknown family")
 
 
-PLACE_OF = {"agents": "how", "synth": "how", "splits": "home",
+PLACE_OF = {"agents": "how", "synth": "how", "splits": "families",
             "trash": "families"}
 
 
@@ -306,7 +302,8 @@ def families():
                + tbl(["Command", "Mode", "Started", "Result"], recent)
                + "</section>" if recent else ""))
     n_trash = len(data.trashed())
-    head = page_head("Families", "", f"<a class=btn href='/trash'>Trash"
+    head = page_head("Families", "", f"<a class=btn href='/splits'>Split "
+                     f"purchases</a><a class=btn href='/trash'>Trash"
                      f"<span class=count>{n_trash}</span></a><button class='btn "
                      f"primary' onclick=\"run('update')\">Get new tenders"
                      f"</button>")
@@ -810,12 +807,12 @@ def splits():
         "Split purchases",
         "Contracts to one supplier, each under the $25,000 limit for buying "
         "without bids, close together. Is it one purchase cut in pieces? "
-        "<a href='/rules#no-splitting'>The rule</a>",
-        "<button class='btn primary' onclick=\"run('splits')\">Run the "
-        "check</button>")
+        "<a href='/rules#no-splitting'>The rule</a>. Checked by every "
+        "update (Get new tenders), in the fresh award file.")
     if not run:
         return layout("Split purchases", head, "<div class='queue empty'>No "
-                      "run yet: press Run the check.</div>", "splits")
+                      "check yet: it runs at the end of Get new tenders."
+                      "</div>", "splits")
     rows = run["rows"]
     rows.sort(key=lambda r: ({"split": 0, "unclear": 1}.get(
         r.get("auditor") or r["agent"] or r["rule"], 2), -r["total"]))

@@ -38,7 +38,7 @@ A goods contract may be given to a supplier without bids only if it is **$25,000
 - Every verdict is stored in `reports/splits/verdicts.csv` and never asked again. **The auditor's verdict decides the route.**
 
 ## On the auditor's page
-Groups a rule or the agent calls split appear in **To decide**, with the cases. The **Split purchases** page shows each group as a table of its contracts (date, amount, title, contract number), the rules', the agent's and the auditor's verdict, the agent's reason and steps, and **Split** / **Separate** buttons.
+It runs at the end of every update (`python tenderlens.py update`, the page's **Get new tenders**), on the fresh award file: the agent judges only the groups it has not judged yet; `--rules-only` leaves it out. Groups a rule or the agent calls split appear in **To decide**, with the cases. The **Split purchases** page (link on **Families**, no run button) shows each group as a table of its contracts (date, amount, title, contract number), the rules', the agent's and the auditor's verdict, the agent's reason and steps, and **Split** / **Separate** buttons.
 
 ## How it is checked
 - `python -m tests.test_split_agent`: the rules and the agent's code checks with a scripted fake model (no network).

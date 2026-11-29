@@ -19,6 +19,10 @@ Steps, in order; the update stops at the first one that fails:
      tenders get the hybrid chain: the M2 and M3 agents and M4's checks (the
      model's daily quota: a run that spends it stops, the next resumes);
      --rules-only leaves the agents out.
+  5. look for split purchases in the fresh award file, every goods category
+     (agents/split_agent.py): the rules find the groups, the agent judges
+     only the groups it has not judged yet (--rules-only: the rules alone).
+     A group the agent cannot judge (no model) keeps the rules' verdict.
 
 """
 
@@ -89,6 +93,7 @@ def main():
             step("run", "--group", g, "--online", "--install")
         step("run", "--group", g, "--online",
              *([] if a.rules_only else ["--agent", "--m3-agent", "--m4-checks"]))
+    step("splits", *([] if a.rules_only else ["--agent"]))
 
 
 if __name__ == "__main__":

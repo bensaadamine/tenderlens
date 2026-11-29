@@ -107,7 +107,7 @@ python tenderlens.py run --group 2510 --install --online   # once: the oldest 70
 python tenderlens.py run --group 2510 --online --agent --m3-agent --m4-checks   # the rest
 ```
 
-**Weekly update** — one command downloads the latest notices, awards and documents, installs any category that has no base yet, then runs only the tenders not yet in each base, with the agents (`--rules-only` leaves them out):
+**Weekly update** — one command downloads the latest notices, awards and documents, installs any category that has no base yet, then runs only the tenders not yet in each base, with the agents (`--rules-only` leaves them out), and ends with the split-purchase check on the fresh award file (the agent judges only new groups):
 
 ```bash
 python tenderlens.py update                    # every category with a base; --groups to choose
@@ -159,7 +159,7 @@ A top bar leads to four places.
 - **Case:** the tender's own words, marked as with a highlighter, opening the document at that line; the rule each reason rests on; the brand names checked and who settled each; your verdict (Mark clean / Confirm); **Move to trash**; how each component reached it (folded).
 - **Families:** one row per family: to review, confirmed, cleared, awards not found (check by hand), all tenders; recent commands with their live output.
 - **Trash:** tenders taken out. Their requirements leave the knowledge base at once (later tenders are no longer compared with them), they leave the queues, and runs skip them. **Restore** puts one back where it was; **Delete forever** erases its lines (one "deleted" line stays in the register so the next run does not read it again).
-- **Split purchases:** each group under the $25,000 limit as a table of contracts, the rules', the agent's and your verdict; **Split** / **Separate**.
+- **Split purchases** (link on Families; new possible splits also appear in To decide): every group under the $25,000 limit as a table of contracts, the rules', the agent's and your verdict; **Split** / **Separate**. Checked by every update; no run button.
 - **Rules:** a question box (the rules assistant) and the rules of law behind each signal, with their sources.
 - **How it works:** the four agents (what each decides, its tools, what the code keeps, what was measured), with links to agent activity and the synthetic test.
 
