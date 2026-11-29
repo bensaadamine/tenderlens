@@ -23,9 +23,6 @@ TEXT_DIR = "reports/text"
 
 
 def tender_documents(reference, text_dir=None):
-    """Every extracted document belonging to one tender.
-    text_dir defaults to the module's TEXT_DIR, read at call time so a
-    test run (tests/synth_rig.py) can point the whole system elsewhere."""
     text_dir = text_dir or TEXT_DIR
     out = []
     if not os.path.isdir(text_dir):
@@ -45,33 +42,15 @@ def tender_documents(reference, text_dir=None):
     return out
 
 
-# Bidders' questions in an amendment's Q&A. Text between "Question #11" and
-# "Answer #11" is written by a SUPPLIER, so a brand in it is the supplier
-# naming its own product, never the buyer requiring one.
-#
-# Measured 2026-10-15: the first --online run over 2510 produced exactly one
-# level-1 finding, and it was this - "3.7 We use a Honda GX390 engine mounted
-# in rear of gooseneck. Is this sufficient...?" under Question #11, answered
-# "The engine must meet the requirements of the purchase description." The
-# model-code rule (decision 29) correctly saw "Honda GX390"; it could not see
-# who was speaking.
-# The whole word is safe followed by any number. A single letter is not:
-# "A 5.08 cm (2 in) rear receiver hitch" would read as Answer 5, and a loose
-# "Q" could open a question block over a real requirement and hide it. So a
-# single letter needs a separator right after its number - "Q1:", "A1.",
-# "Q 3)" - and a dot only if no digit follows it, which rules out decimals.
+# Bidders' questions (amendment Q&A): text between "Question 11" and
+# "Answer 11" is written by a supplier, so a brand there is never the buyer's
+# requirement. A single letter ("Q1:", "A1.") needs a separator, so a decimal
+# ("A 5.08 cm") or a list item ("a) Seating") is not read as a marker.
 _QA_NUM = r"\s*(?:#|no\.?|n[oº]\.?)?\s*\d+"
 _QA_SEP = r"\s*(?:[:)\-]|\.(?!\d)|$)"
 RE_QUESTION = re.compile(
     rf"^\s*(?:question{_QA_NUM}\b|q{_QA_NUM}{_QA_SEP})", re.I)
-# Answers are often unnumbered ("Answer:", "Response:"). Requiring a number
-# left 26 files ending INSIDE a question block, hiding the buyer's answers -
-# which are buyer text and can carry real requirements.
-# Measured 2026-10-17: "a) Seating must be ..." - a list item inside a
-# bidder's question - matched the loose form as an answer marker and closed
-# the question at once, so the bidder's "FORD F550" became a finding. A
-# single letter now counts only as a capital A or R with a colon or dash
-# ("A:", "R -") or with a number ("A1.", "R 2)").
+# Answers are often unnumbered ("Answer:", "Response:").
 RE_ANSWER = re.compile(
     rf"^\s*(?:(?i:answer|response|réponse|reply)\b"
     rf"|[AR]{_QA_NUM}{_QA_SEP}|[AR]\s*[:\-])")
@@ -80,14 +59,9 @@ RE_ANSWER = re.compile(
 QA_LOOKAHEAD = 40       # lines; 0 = close a question at its first blank line
 
 
-# Decided 2026-10-17 (user): in an AMENDMENT, level 1 reads only what the
-# buyer changes or answers - change clauses ("is deleted and replaced",
-# "insert", "add the following"), answer blocks, and any requirement section
-# the amendment restates (some reissue the whole RFP). Everything else is
-# blanked before candidates are looked for. Both false alarms so far came
-# from bidders' text in amendments (Honda GX390, ProHeat X45). The "or
-# equivalent" check still reads the WHOLE amendment: a buyer's allowance
-# anywhere still clears.
+# In an amendment, the brand rules read only what the buyer changes or
+# answers (change clauses, answer blocks, restated requirements); the rest is
+# blanked. The "or equivalent" check still reads the whole amendment.
 RE_AMEND_NAME = re.compile(r"amend|amd|modif|addend|(?<![a-z])q&?a\d", re.I)
 RE_AMEND_HEAD = re.compile(
     r"\b(?:amendment|amendement|modification|modificatif|addendum)\s*"

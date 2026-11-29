@@ -20,7 +20,6 @@ Steps, in order; the update stops at the first one that fails:
      model's daily quota: a run that spends it stops, the next resumes);
      --rules-only leaves the agents out.
 
-Needs the network (Windows). To run it every week: README, "Weekly update".
 """
 
 import argparse

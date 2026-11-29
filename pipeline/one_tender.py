@@ -16,12 +16,6 @@ From the command line, one tender with every agent's reasoning:
     M3 investigate     ->  award, buyer->supplier  (award notices)
     M4 build_case      ->  alert / watch / close   (fuses, verifies, scores)
 
-THE ONE ORCHESTRATION DECISION: M1 never decides WHETHER a readable tender
-is read. M1 sees only the notice, and a specification rigged inside an OPEN
-competition - the case level 1 exists for - looks perfectly ordinary on the
-notice. Letting M1 close it would make the system blind to its own target.
-So every tender with documents gets M2.
-
 Each component works on one tender; batching belongs to the tools, so
 the shared data - notices, awards - is loaded once here and handed to each
 component. Level 2's peers come from the knowledge base
@@ -61,17 +55,15 @@ def load_shared(verbose=True):
     return notices, wstats, [], graph
 
 
-# Tenders that never became a contract (user decision 2026-10-22): cancelled,
-# still open, or a request for information / supply-arrangement
-# qualification. "After the award only": there is nothing to audit, so M3 is
-# skipped and the case is closed; M1 and M2 still read it, so it can join the
-# knowledge base.
+# Notice types that never lead to a contract (a market survey, or a list of
+# qualified suppliers for later purchases): no competition to audit, so the
+# gate skips them.
 NO_CONTRACT_TYPES = {"request for information", "request for supply arrangement"}
 
 
-# User decision 2026-11-24: an advance contract award notice names its
-# supplier in advance and gives other suppliers time to object; once awarded
-# to that supplier, no objection succeeded, and the auditor has nothing to add.
+# an advance contract award notice names its supplier in advance and gives
+# other suppliers time to object; once awarded to that supplier,
+# no objection succeeded, and the auditor has nothing to add.
 ACAN_REASON = ("advance contract award notice: the supplier was announced in "
                "advance and other suppliers could object")
 

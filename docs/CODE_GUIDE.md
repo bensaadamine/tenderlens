@@ -13,13 +13,20 @@ How to present the code to the teacher, in order, split between 4 people. Each p
 
 ---
 
-## Before you start: five things everyone must know
+## Before you start: six things everyone must know
 
 1. **What it does.** TenderLens reads Canadian federal tenders (notices, tender documents, award notices) and helps an auditor answer one question per contract: *was the competition real?* It clears most purchases with quoted evidence and builds a case file for the few worth a look. It never says "fraud"; a person decides.
 2. **Hybrid design.** Rules where exactness matters (what a notice says, whether a quote is really in a document, scoring). Agents where judgement is needed (is this word a brand the bidder must supply? are two spellings the same company?). Every choice between the two was measured.
 3. **What "agent" means here.** A model that chooses its own tools, step by step, toward a goal. The **code** checks everything it concludes: a verdict without a real quote is refused.
 4. **Every model answer is cached.** `--offline` replays the cache: same result, no network, no quota. This is how we demo.
 5. **One command runs everything:** `python tenderlens.py <command>`.
+6. **How one tender flows (say it the same way, all four of us):**
+   1. `update` downloads the notice and award files again (CanadaBuys republishes each in full, as CSV, every day), then only the new tenders' documents.
+   2. Their text is extracted: PDF, .docx and .xlsx. A scanned PDF with no text layer is detected and skipped (OCR is future work).
+   3. The **gate** keeps only tenders that were **awarded** and whose **documents we hold**.
+   4. M1 reads the notice → M2 reads the documents → M3 reads the award file → M4 builds the case.
+   5. **Close** → the tender joins the knowledge base. **Alert / watch** → quarantine, the auditor's queue: *clean* sends it back to the base, *confirmed* keeps it as a real case. The auditor can also move a tender to the **trash**.
+   6. Separately: the split-purchase agent reads the award file alone, and the rules assistant answers the auditor's legal questions.
 
 ---
 
@@ -37,7 +44,7 @@ How to present the code to the teacher, in order, split between 4 people. Each p
 The single entry point. It reads the first word (`run`, `serve`, `splits`, `ask`, `eval`…), finds the module that handles it and calls that module's `main()`. `--offline` sets one environment variable so every model call is answered from the cache.
 
 **`gate(ref, row, graph)`** — `pipeline/one_tender.py`
-Decides **whether a tender is read at all**, cheaply, before any text is opened. A tender is read only if it was **awarded** and we **hold its documents**. Cancelled, still open, advance award notices (ACAN), and tenders with no award found are only recorded. Returns a label and a reason.
+Decides **whether a tender is read at all**, cheaply, before any text is opened. A tender is read only if it was **awarded** and we **hold its documents**. The others are only recorded: cancelled, RFI and supply arrangements (not an audit case), advance award notices (ACAN), still open (checked again on every run), no documents. A tender closed with documents but **no award found** goes on a separate list for the auditor to check by hand (585 so far), with the brand names the rules find. Returns a label and a reason.
 
 **`run_one(ref, shared, settings)`** — `pipeline/one_tender.py`
 The chain for one tender, in order:
@@ -80,6 +87,7 @@ The loop all agents share: **decide** (the model picks a tool) → **act** (the 
 Puts the rules and the agent together for one tender and returns the findings, each with its source (document, line, quote) and who settled each name (`decided_by`).
 
 ### Secondary functions (just say what they do)
+- `prepare/extract_text.py` — turns PDF, .docx and .xlsx into text; spots scanned PDFs that would need OCR.
 - `documents.tender_documents` — loads a tender's extracted text files.
 - `documents.requirement_view` / `amendment_view` — keeps only the requirements section, or only the change clauses of an amendment.
 - `documents.question_mask` — marks the lines inside a bidders' "Question / Answer" block.
@@ -99,6 +107,8 @@ Puts the rules and the agent together for one tender and returns the findings, e
 - **"Why not let the model do everything?"** It is good at judging, bad at being exact. The rules find names and settle what the text decides exactly. The agent judges the rest, and code checks every quote.
 - **"Isn't `brands.py` tuned to your data?"** We tested it on a family it had never seen (pumps and compressors, 50 tenders, labelled blind). It behaved the same: it caught 1 of 2 real lock-ins, the miss was a name with no model number (a known, accepted gap), and it wrongly cleared nothing.
 - **"How good is the agent?"** On 35 names never used for tuning: 34 right. Rules alone found 1 of 8 lock-ins; with the agent, 8 of 8.
+- **"Why are ACANs left out?"** With an ACAN the buyer announces in public the supplier it intends to pick, and any other supplier may object. The limited competition is declared, not hidden, so there is nothing to uncover. When we counted them as signals, they sent 194 of 200 watch cases in one family to the queue and buried the real findings.
+- **"Why only awarded tenders?"** A cancelled or open tender has no contract yet, so there is no competition to audit; and we need the documents to read the specification.
 
 ---
 
@@ -156,7 +166,7 @@ Describes a tool to the model in the provider's native format ("function calling
 ### Likely questions
 - **"Why an agent for names?"** Rebrands and typos have no fixed pattern ("Olympus NDT" → "Evident"), and two companies can share an office tower. A string rule either merges too much or too little.
 - **"Why is history only context?"** Many markets have one or two suppliers. Winning often is not wrongdoing.
-- **"What if Groq is down or out of quota?"** The run stops cleanly and the next run resumes from that tender. Every verdict comes from the same pinned model.
+- **"What if Groq is down or out of quota?"** The run stops cleanly and the next run resumes from that tender. On the auditor's page the command says "Model quota used up" and offers **Continue with rules only**. Every verdict comes from the same pinned model (we removed the second provider so results never mix two models).
 
 ---
 
@@ -171,7 +181,7 @@ Describes a tool to the model in the provider's native format ("function calling
 ### Main functions
 
 **`screen(reference, notices)`** — `agents/m1_screener.py`
-The **notice rules** (M1). It lists what the buyer declared: an advance award notice, a limited-tendering procedure, a short bidding window (compared with tenders run the same way), no trade agreement. Each signal comes with the notice field as evidence. These signals **rank** a case; they never put it in the queue.
+The **notice rules** (M1). It lists what the buyer declared: a limited-tendering procedure, a short bidding window (compared with tenders run the same way; in selective tendering a short window is only information), no trade agreement. It also knows advance award notices, but those never reach it in a run: the gate leaves them out. Each signal comes with the notice field as evidence. These signals **rank** a case; they never put it in the queue, and M1 gives no verdict of its own.
 
 **`check_case(reference, m1, m2, m3, hooks)`** — `agents/m4_checks.py`
 Runs only when a case has a brand finding, in a **fixed order**:
@@ -183,7 +193,7 @@ Then it calls `build_case`. The checks only ask; the code decides. (An earlier f
 **`build_case(m1, m2, m3)`** — `agents/m4_case_builder.py`
 Builds the case in three steps:
 - **`collect_claims`:** every finding becomes a claim, with its source.
-- **`score_claims`:** points per claim (a brand: 3, at most 2 brands; brand = winner: 3; declared signals: 2; context: 1). A claim scores only if its words were checked against its source.
+- **`score_claims`:** points per claim (a brand: 3, at most 2 brands; brand = winner: 3; ACAN or limited tendering: 2; short window, no trade agreement: 1; supplier history: 1, or 2 for a dependent supplier). A claim scores only if its words were checked against its source.
 - **`decide_route`:** **alert** needs 5 points from document findings alone (two brands, or a brand that won). **Watch** needs a real finding, not only declared signals or context. Otherwise **close**.
 
 The case also gets a narrative in plain words. It never says "fraud".
@@ -224,6 +234,7 @@ A case shows the tender's own words marked as evidence, the rule of law behind e
 1. **To decide** → open the Axis camera case: the marked quote, the rule link, who decided.
 2. Fold open **How it was reached** to see the agent's steps.
 3. Show **Mark clean / Confirm**.
+4. Show **Move to trash**, then the **Trash** page: **Restore** or **Delete forever**.
 
 ### Likely questions
 - **"Is M4 really an agent?"** It has no model of its own: it coordinates the agents. We tested letting a model choose which checks to run: it skipped some and left 2 false alarms, against 0 with a fixed order. So the order is fixed.
@@ -307,6 +318,8 @@ Without the embedding model, it falls back to keywords.
 | Notices per year, our 6 families | about 1,000 (about 5 readable tenders a week) |
 | Real brand lock-ins in a random sample | 2 in 102 tenders (they are rare) |
 | Spec auditor, held-out names | 34 of 35 right |
+| Held-out lock-ins: rules alone vs rules + agent | 1 of 8 vs 8 of 8 |
+| Tenders with documents but no award found | 585 (a list to check by hand) |
 | Synthetic test | brand found in 83 of 148 rigged copies, 0 false alarms in 111 copies that should close |
 | Coordinator: fixed checks vs a model choosing them | 0 vs 2 false alarms (73 tenders) |
 | Unseen family (pumps), rules | 1 of 2 lock-ins caught, 0 wrongly cleared |
@@ -320,3 +333,5 @@ Without the embedding model, it falls back to keywords.
 - Synthetic brands are inserted mechanically, so that score is an upper bound.
 - The split-purchase rule was tuned on its own 15 groups, with no separate test set.
 - Groq's free quota limits how often we can re-measure the agents.
+- Scanned PDFs with no text layer are not read yet (OCR is future work).
+- Address words with a number ("Building 250", "PO Box 17000") reach the agent as brand candidates: they cost model calls, never a false alarm.
