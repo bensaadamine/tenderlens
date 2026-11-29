@@ -53,12 +53,14 @@ MODES = {"hybrid": "With the agents", "rules": "Rules only",
          "replay": "Replay"}
 
 
-def command(name, mode="hybrid"):
+def command(name, mode="hybrid", groups=(), splits=True):
     """What a button runs, as a person would type it; None for an unknown
-    command."""
+    command. The update reads only the families chosen (`groups`)."""
     agents = mode == "hybrid"
     if name == "update":
-        return ["update"] + ([] if agents else ["--rules-only"])
+        return (["update", "--groups", ",".join(groups)]
+                + ([] if agents else ["--rules-only"])
+                + ([] if splits else ["--no-splits"]))
     if name == "synth":
         return ["eval", "synth", "--run"] + (["--agent"] if agents else [])
     return None
@@ -193,10 +195,31 @@ def layout(title, head, body, on=""):
         f"TenderLens</a><nav class=places>{places}</nav>{running}"
         f"</div></header>"
         f"<main class=page>{head}<div id=msg></div>{body}</main>"
+        f"{family_picker()}"
         f"<dialog id=ask><h2></h2><div class=text></div><div class=row>"
         f"<button class=btn onclick=\"this.closest('dialog').close()\">Cancel"
         f"</button><button class='btn primary go'>Start</button></div></dialog>"
         f"<script src='/static/app.js?v={v}'></script></body></html>")
+
+
+def family_picker():
+    """What "Get new tenders" asks first: which families to read (only
+    those spend quota) and whether to look for split purchases."""
+    boxes = "".join(
+        f"<label class=pick><input type=checkbox name=fam value={g} checked>"
+        f"<span>{e(data.NAMES.get(g, g))}</span><span class=mono>{g}</span>"
+        f"</label>" for g in data.groups())
+    return (f"<template id=fam-pick><p>The notices and awards are downloaded "
+            f"once for all (skipped if already done today). Only the families "
+            f"you tick are read, so only they use the model's quota.</p>"
+            f"<div class=picks>{boxes}<label class='pick split'><input "
+            f"type=checkbox name=splits checked><span>Split purchases</span>"
+            f"<span class=muted>every goods purchase</span></label></div>"
+            f"</template>")
+
+
+GET_NEW = ("<button class='btn primary' onclick=\"getNew()\">Get new "
+           "tenders</button>")
 
 
 def page_head(title, lede="", acts=""):
@@ -263,8 +286,7 @@ def home():
     head = page_head(
         "To decide", "Flagged purchases, most serious first. Open one to see "
         "the marked evidence and decide.",
-        "<button class='btn primary' onclick=\"run('update')\">Get new "
-        "tenders</button>")
+        GET_NEW)
     return layout("To decide", head, body, "home")
 
 
@@ -304,9 +326,7 @@ def families():
     n_trash = len(data.trashed())
     head = page_head("Families", "", f"<a class=btn href='/splits'>Split "
                      f"purchases</a><a class=btn href='/trash'>Trash"
-                     f"<span class=count>{n_trash}</span></a><button class='btn "
-                     f"primary' onclick=\"run('update')\">Get new tenders"
-                     f"</button>")
+                     f"<span class=count>{n_trash}</span></a>{GET_NEW}")
     return layout("Families", head, body, "families")
 
 
@@ -1015,6 +1035,47 @@ def trash_page():
     return layout("Trash", head, body, "trash")
 
 
+STEP_NAMES = {"download": "Download notices and awards",
+              "docs": "Download new documents", "text": "Extract the text",
+              "splits": "Split purchases"}
+STEP_STATES = {"waiting": "Waiting", "running": "Running", "done": "Done",
+               "fail": "Problem", "not_run": "Not run"}
+
+
+def track_html(job_id, steps, live):
+    """The update as a track of steps: grey waiting, yellow running, green
+    done, red problem - with what to do about a problem."""
+    if not steps:          # the update has not printed its steps yet
+        return ("<p class=muted>Starting...</p>" if live else
+                "<p class=muted>The update stopped before its first step. "
+                "Open Details below.</p>")
+    items = []
+    for st in steps:
+        sid, state, said = st["id"], st["state"], st["text"]
+        name = STEP_NAMES.get(sid) or (
+            f"{e(data.NAMES.get(sid[7:], sid[7:]))} <span class=mono>"
+            f"{e(sid[7:])}</span>")
+        act = ""
+        if state == "fail" and said.startswith("quota:"):
+            rest = said[len("quota: model quota used up"):].lstrip(" -")
+            said = "Model quota used up." + (f" {rest[0].upper()}{rest[1:]}."
+                                             if rest else "")
+            if not live:
+                act = (f"<button class='btn primary small' onclick=\"again("
+                       f"'{e(job_id)}',true)\">Continue with rules only"
+                       f"</button>")
+        elif state == "fail" and not live:
+            act = (f"<button class='btn small' onclick=\"again('{e(job_id)}',"
+                   f"false)\">Try again</button>")
+        items.append(
+            f"<li class='step {state}'><span class=dot aria-hidden=true>"
+            f"</span><div class=what><b>{name}</b><span class=said>"
+            f"<span class=sr>{STEP_STATES[state]}: </span>"
+            f"{e(said or ('not run' if state == 'not_run' else ''))}</span>"
+            f"{f'<div class=act>{act}</div>' if act else ''}</div></li>")
+    return f"<ol class=track>{''.join(items)}</ol>"
+
+
 @app.get("/jobs/{job_id}", response_class=HTMLResponse)
 def job_page(job_id: str):
     out = jobs.output(job_id)
@@ -1031,6 +1092,18 @@ def job_page(job_id: str):
     head = page_head(what, f"{status} Started {at}"
                      + (f", {mode.lower()}." if mode else "."), acts)
     name, _, run_mode = job_parts(job_id)
+    steps = jobs.track(text, live)
+    if name == "update" and (steps or live):   # a track, output folded
+        if not live and any(s["state"] == "fail" for s in steps):
+            head = page_head(what, f"<span class='pill bad'>Problem</span> "
+                             f"Started {at}"
+                             + (f", {mode.lower()}." if mode else "."), acts)
+        body = (f"<div id=track>{track_html(job_id, steps, live)}</div>"
+                f"<details class='component console-box'><summary>Details "
+                f"(the commands' output)</summary><pre class=console id=log "
+                f"data-job='{e(job_id)}'{' data-live=1' if live else ''}>"
+                f"{e(plain_log(text))}</pre></details>")
+        return layout(what, head, body)
     down = ""
     if not live and run_mode == "hybrid" and jobs.model_down(text):
         down = (f"<div class='box warn'><h3>Model quota used up</h3><p>The "
@@ -1105,10 +1178,30 @@ async def api_split_verdict(request: Request):
 async def api_job(name: str, request: Request):
     b = await request.json()
     mode = b.get("mode") or "hybrid"
-    args = command(name, mode) if mode in ("hybrid", "rules") else None
+    groups = [g for g in b.get("groups") or [] if g in data.groups()]
+    if name == "update" and not groups:
+        return refuse("Tick at least one family.")
+    args = (command(name, mode, groups, bool(b.get("splits", True)))
+            if mode in ("hybrid", "rules") else None)
     if not args:
         return refuse("Unknown command.")
     job_id = jobs.start(f"{name}-{mode}", args)
+    return {"id": job_id} if job_id else refuse(
+        "A command is already running. Wait for it to end, or stop it.", 409)
+
+
+@app.post("/api/again")
+async def api_again(request: Request):
+    """Start an update again with the same families: as it was (Try again),
+    or with the rules only (the quota is spent)."""
+    b = await request.json()
+    args = jobs.args_of(b.get("job") or "")
+    if not args or args[0] != "update":
+        return refuse("Unknown command.")
+    rules = bool(b.get("rules_only")) or "--rules-only" in args
+    if rules and "--rules-only" not in args:
+        args = args + ["--rules-only"]
+    job_id = jobs.start(f"update-{'rules' if rules else 'hybrid'}", args)
     return {"id": job_id} if job_id else refuse(
         "A command is already running. Wait for it to end, or stop it.", 409)
 
@@ -1118,7 +1211,16 @@ def api_job_output(job_id: str):
     out = jobs.output(job_id)
     if not out:
         raise HTTPException(404, "unknown command")
-    return {"text": out[0], "live": out[1]}
+    text, live = out
+    if job_parts(job_id)[0] != "update":
+        return {"text": text, "live": live, "track": ""}
+    return {"text": plain_log(text), "live": live,
+            "track": track_html(job_id, jobs.track(text, live), live)}
+
+
+def plain_log(text):
+    """A command's output without the update's step lines."""
+    return "\n".join(l for l in text.split("\n") if not l.startswith("@@ "))
 
 
 @app.post("/api/stop")

@@ -121,6 +121,7 @@ RECHECK = {"still_open", "award_not_found"}     # gated again on every run
 # A tender the auditor took out: in the trash, or deleted for good. Runs,
 # queues and verdicts leave it alone.
 GONE = {"trashed", "deleted"}
+PROGRESS = "TENDERLENS_PROGRESS"   # set by the update: print progress lines
 # The installation reads the oldest 70% of the tenders to process; the newest
 # 30% play the new tenders, so the platform is tested on tenders it never saw.
 INSTALL_SHARE = 0.7
@@ -520,6 +521,13 @@ def run(a):
                               for p in llm.PROVIDERS}},
                   f, indent=1)
     cases, piles, gated = [], collections.Counter(), collections.Counter()
+    # Called by the update: one line per tender read, so the auditor's page
+    # can say "reading tender 3 of 9" (gating is cheap: no text is read).
+    progress = os.environ.get(PROGRESS)
+    if progress:
+        to_read = sum(one_tender.gate(r, notices[r], graph)[0] == "process"
+                      for r in todo)
+        read = 0
     for i, ref in enumerate(todo, 1):
         run_id = f"{stamp}-{i:04d}"
         row = notices[ref]
@@ -537,6 +545,9 @@ def run(a):
             base = [r for r in base if r["reference"] != ref]
             gated[verdict] += 1
             continue
+        if progress:
+            read += 1
+            print(f"@@ progress {read} {to_read}", flush=True)
         docs, raw = extract_tender(ref, row, a.group, run_id, s.level2)
         mine = comparable(raw, amap)
         peers = [r for r in base if r["reference"] != ref] + mine

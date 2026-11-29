@@ -68,15 +68,35 @@ async function trash(group, ref, action) {
   ask(a[0], a[1], go, a[2]);
 }
 
-// A command's output, followed while it runs.
+// "Get new tenders": choose the families first (only they use quota).
+function getNew() {
+  const t = document.getElementById("fam-pick");
+  ask("Get new tenders", t.innerHTML, async () => {
+    const d = document.getElementById("ask");
+    const groups = [...d.querySelectorAll("input[name=fam]:checked")].map((x) => x.value);
+    const splits = d.querySelector("input[name=splits]").checked;
+    const j = await post("/api/jobs/update", {groups, splits});
+    if (j) location.href = "/jobs/" + j.id;
+  });
+}
+
+// After a problem: the same update again, or with the rules only.
+async function again(job, rulesOnly) {
+  const j = await post("/api/again", {job, rules_only: rulesOnly});
+  if (j) location.href = "/jobs/" + j.id;
+}
+
+// A command's output (and the update's track), followed while it runs.
 (function () {
   const log = document.getElementById("log");
   if (!log || !log.dataset.live) return;
+  const track = document.getElementById("track");
   log.scrollTop = log.scrollHeight;
   const t = setInterval(async () => {
     const j = await (await fetch("/api/jobs/" + log.dataset.job)).json();
     log.textContent = j.text;
     log.scrollTop = log.scrollHeight;
+    if (track && j.track) track.innerHTML = j.track;
     if (!j.live) { clearInterval(t); location.reload(); }
   }, 2000);
 })();

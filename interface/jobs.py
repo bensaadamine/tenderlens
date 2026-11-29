@@ -84,6 +84,47 @@ def model_down(text):
     return any(sign in text for sign in MODEL_DOWN)
 
 
+def args_of(job_id):
+    """The arguments a command was started with (its log's first line)."""
+    out = output(job_id)
+    first = out[0].split("\n", 1)[0] if out else ""
+    prefix = "> python tenderlens.py "
+    return first[len(prefix):].split() if first.startswith(prefix) else None
+
+
+def track(text, live):
+    """The update's steps, from its "@@ <step> <state> <text>" lines
+    (pipeline/update.py): [{"id", "state", "text"}] in order, state one of
+    waiting, running, done, fail, not_run. [] for any other command."""
+    order, steps = [], {}
+    for line in text.splitlines():
+        if not line.startswith("@@ "):
+            continue
+        parts = line[3:].split(" ", 2)
+        if len(parts) < 2:
+            continue
+        sid, state, said = parts[0], parts[1], parts[2] if len(parts) > 2 else ""
+        if sid == "plan":
+            order = said.split(",")
+            steps = {k: {"id": k, "state": "waiting", "text": ""}
+                     for k in order}
+        elif sid in steps:
+            st = steps[sid]
+            if state in ("start", "progress"):
+                st["state"] = "running"
+                st["text"] = said or st["text"]
+            elif state in ("done", "fail"):
+                st["state"], st["text"] = state, said
+    out = [steps[k] for k in order]
+    if not live:            # stopped by hand, or it crashed: say so
+        for st in out:
+            if st["state"] == "running":
+                st["state"], st["text"] = "fail", "stopped before the end"
+            elif st["state"] == "waiting":
+                st["state"] = "not_run"
+    return out
+
+
 def recent(n=8):
     """The last commands started, newest first."""
     if not os.path.isdir(LOG_DIR):

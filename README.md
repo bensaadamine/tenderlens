@@ -107,7 +107,7 @@ python tenderlens.py run --group 2510 --install --online   # once: the oldest 70
 python tenderlens.py run --group 2510 --online --agent --m3-agent --m4-checks   # the rest
 ```
 
-**Weekly update** — one command downloads the latest notices, awards and documents, installs any category that has no base yet, then runs only the tenders not yet in each base, with the agents (`--rules-only` leaves them out), and ends with the split-purchase check on the fresh award file (the agent judges only new groups):
+**Weekly update** — one command downloads the latest notices, awards and documents, installs any category that has no base yet, then runs only the tenders not yet in each base, with the agents (`--rules-only` leaves them out), and ends with the split-purchase check on the fresh award file (the agent judges only new groups; `--no-splits` skips it). The download is skipped when it was already done today. On the page, **Get new tenders** first asks which families to read (only they use quota), then shows the update as a track of steps: grey waiting, yellow running ("reading new tender 3 of 9"), green done with its result, red with the problem in plain words and what to do (**Continue with rules only** when the quota is spent, **Try again** otherwise); the commands' output is folded under Details:
 
 ```bash
 python tenderlens.py update                    # every category with a base; --groups to choose
@@ -154,7 +154,7 @@ python tenderlens.py serve          # opens http://127.0.0.1:8000 (this computer
 
 A top bar leads to four places.
 
-- **Commands** run with the agents (rules + agents, the Groq quota; the rules assistant uses the local model). If the day's quota is spent, the command's page says **Model quota used up** and offers **Continue with rules only**. Replaying the agents from the cache (no network, no quota) is for the demo and the tests: `--offline` on the command line.
+- **Commands** run with the agents (rules + agents, the Groq quota; the rules assistant uses the local model). **Get new tenders** asks which families to read and shows its steps as a track; if the day's quota is spent, the step says **Model quota used up** and offers **Continue with rules only**. Replaying the agents from the cache (no network, no quota) is for the demo and the tests: `--offline` on the command line.
 - **To decide:** every flagged purchase in one list, most serious first: cases from every family, and split purchases waiting for your verdict.
 - **Case:** the tender's own words, marked as with a highlighter, opening the document at that line; the rule each reason rests on; the brand names checked and who settled each; your verdict (Mark clean / Confirm); **Move to trash**; how each component reached it (folded).
 - **Families:** one row per family: to review, confirmed, cleared, awards not found (check by hand), all tenders; recent commands with their live output.

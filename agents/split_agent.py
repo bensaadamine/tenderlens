@@ -615,7 +615,13 @@ def main():
     with io.open(os.path.join(out_dir, "summary.txt"), "w",
                  encoding="utf-8") as f:
         f.write(text + "\n")
-    print(f"\n-> {out_dir}")
+    waiting = sum(1 for r in rows if not r["auditor"]
+                  and "split" in (r["agent"] or r["rule"], r["rule"]))
+    no_model = sum(1 for r in rows if r["stop"].startswith(
+        "model unavailable") and not r["agent"])
+    # read by the update for the auditor's page
+    print(f"\n@@ splits {len(rows)} {waiting} {no_model}")
+    print(f"-> {out_dir}")
     return 0
 
 
