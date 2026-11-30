@@ -5,7 +5,7 @@ An assistant for a federal auditor: it clears most purchases with quoted evidenc
 
 | Agent | Decides | Measured |
 |---|---|---|
-| 1. Spec auditor (M2) | a brand required without "or equivalent"? | held-out 36 of 37 |
+| 1. Spec auditor (M2) | a brand required without "or equivalent"? | held-out 37 of 37 (rules, then local Gemma, then the agent) |
 | 2. Supplier identity (M3) | are these spellings one company? | stored decisions, auditor can overrule |
 | 3. Split-purchase agent | one need cut into contracts under $25,000? | rules alone 10 of 15 against blind labels; agent to measure |
 | 4. Coordinator (M4) | alert / watch / close, after the winner's spellings are checked | routing rules from measured errors; a model choosing the checks was worse (2 false alarms vs 0) |
@@ -17,6 +17,8 @@ The teacher found the code too long and too hard to explain. Done:
 - **Removed:** level 2 (numbers against peer tenders: 0 of 803 cases used it), the 70/30 installation (it only fed level 2: a family's first run now reads its past tenders with the rules), the synthetic test (brands planted mechanically: an upper bound, hard to defend), the HTML queue files (the page shows the cases), M3's column guessing (the award file's columns are known).
 - **Simpler:** the model client (`tools/llm.py`, 691 → 432 lines): keys tried in turn, the server's wait respected; the same cache keys, so every replay still works.
 - **Added:** OCR for scanned pages and full reading of Excel files (`prepare/extract_text.py`).
+- **A local model instead of patched rules** (decision 67): M2's rules added one by one after errors, and the Wikidata check of every name, handed to Gemma on our computer (`tools/brands.py` 725 → 477 lines). Measured first: no real lock-in lost, the Groq agent sees about a third of the names; held-out with the agent 37/37.
+- **Docling reads new PDFs** (decision 69): page layout, tables and OCR from an open-source reader, each page read top to bottom. On the held-out tenders the brand rules find the same 8 of 8 lock-ins on its text; the flagged camera tender (2510) gives the same case. Older tenders keep their text.
 - **Clearer folders:** `data/` (downloaded and extracted), `knowledge/` (what the system keeps), `results/` (what we show); every path in `tools/paths.py`.
 - System code (agents, tools, pipeline, prepare): 10,584 → 8,418 lines. Same results: demo routes, held-out 36/37, law search 13/15, split rules 10/15.
 

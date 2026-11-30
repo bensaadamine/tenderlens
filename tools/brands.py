@@ -30,9 +30,7 @@ RE_MODEL_NEXT = re.compile(
 # A year is never a model code.
 RE_YEAR = re.compile(r"(?:19|20)\d\d")
 
-# A measurement ("350W", "610MM") is never a model code.
-# Units of measure: "5 kg", "230 V" - a number with a unit is a size,
-# never a model code.
+# Units of measure: a number with a unit ("350W", "610MM", "5 kg") is a size, never a model code.
 UNIT = (r"(?:km/h|kph|mph|m/s|m3|m³|cm3|cm³|mm3|ft3|ft³|"
         r"mm|cm|dm|km|m|nm|um|µm|in|inch|inches|ft|"
         r"kg|mg|g|lb|lbs|oz|"
@@ -142,7 +140,6 @@ STANDARDS = {
     "csa", "ulc", "ansi", "astm", "nfpa", "iec", "din", "nema", "sae", "mil",
     "ieee", "nist", "cgsb", "iso", "en", "ul", "api", "awwa", "aashto", "cga",
     "tssa", "bifma", "ansi/bifma", "cmvss", "fmvss", "epa", "nsf", "fcc",
-    # more, found in tables
     "ppp", "unece", "ece", "cfps", "aap", "stanag", "dnd", "nato",
 }
 
@@ -170,20 +167,17 @@ STRUCTURAL = {
     "the", "and", "all", "any", "for", "with", "this", "that", "shall",
     "must", "will", "may", "each", "such", "other", "new", "used",
     "english", "french", "yes", "no", "n/a", "tbd", "samples", "sample",
-    # the product words themselves
     "make", "makes", "manufacturer", "manufacturers", "manufactured",
     "model", "models", "brand", "brands", "trade", "trademark", "part",
     "parts", "supplier", "suppliers", "vendor", "vendors", "oem",
     "product", "products", "equivalent", "unit", "units", "equipment",
     "system", "systems", "assembly", "kit", "set", "series",
-    # standard-clause vocabulary
     "incoterms", "incoterm", "applicable", "trading", "partner", "partners",
     "pursuant", "withholding", "termination", "compliance", "applicant",
     "ownership", "accounts", "basis", "right", "rights", "parties", "code",
     "colonel", "sacc", "trafficking", "source", "act", "authority",
     "material", "customs", "tariff", "income", "insurance", "liability",
     "indemnity", "arbitration", "nscm", "cage", "ncage", "daat", "rdims",
-    # table and form words
     "bldg", "building", "amendement", "modification", "tables", "see",
     "figure", "valid", "process", "testing", "fees", "draft", "index",
     "package", "method", "notes", "contact", "officer", "courriel", "email",
@@ -245,78 +239,77 @@ def _strong_support(tail, rest):
     return len(rest.split()) <= 3
 
 
+def _may_name_brand(line):
+    """Can this line name a brand? Not too long, not a table of contents,
+    and it holds a trademark, a product word, a model code or a maker
+    sentence."""
+    return (len(line) <= 400 and "....." not in line
+            and bool(RE_TRADEMARK.search(line) or RE_MAKE_CONTEXT.search(line)
+                     or RE_MODEL_NEAR.search(line)
+                     or RE_MAKER_LINE.search(line)))
+
+
+def _supported_name(line, m):
+    """The name a capitalised match stands for and where it ends, when a
+    model code (not a year or a size), a trademark or a maker sentence backs
+    it; else None."""
+    term = m.group(1).strip(" .-&")
+    term = RE_NAME_TAIL.sub("", term).strip(" .-&") or term
+    end = m.end()
+    if (" " in term and m.group(1).endswith("-")
+            and re.match(r"\d", line[end:end + 1])
+            and _plausible(term.rsplit(" ", 1)[0])):
+        term = term.rsplit(" ", 1)[0]
+        end = m.start(1) + len(term)
+    if not _plausible(term):
+        return None
+    before, tail = line[:m.start()], line[end:end + 25]
+    mm = RE_MODEL_NEXT.match(tail)
+    if mm and (RE_YEAR.fullmatch(mm.group(0).strip(" -"))
+               or is_measure(mm.group(0).strip(" -"))):
+        mm = None
+    maker = bool(RE_MAKER_BEFORE.search(before))
+    if not (RE_TRADEMARK.search(tail[:3]) or mm or maker):
+        return None
+    more = re.match(r"\s+([A-Z][A-Za-z&\-]{2,})\b", line[end:])
+    if maker and not mm and more:
+        term, end = f"{term} {more.group(1)}", end + more.end()
+    if (RE_SENTENCE_START.search(before)
+            or re.fullmatch(r"\s*(?:\d+[.)]\s*|[-*•]\s*)?", before)):
+        if before.rstrip().endswith((".", "!", "?", ";")):
+            return None
+        if not _strong_support(tail, line[end:]):
+            return None
+    if tail[:1] in (":", "/", "=") or RE_STD_PREFIX.search(before):
+        return None
+    return term, end
+
+
 def _candidates(text):
-    """Brand candidates in one document: each name with where it is."""
+    """Brand candidates in one document, bidders' questions skipped: each
+    name with where it is."""
     found = {}
     lines = text.splitlines()
     in_q = question_mask(lines)
     run = 0
     for i, line in enumerate(lines):
         start, run = run, run + len(line) + 1
-        # skip bidders' questions, very long lines, tables of contents
-        if in_q[i]:
+        if in_q[i] or not _may_name_brand(line):
             continue
-        if len(line) > 400:
-            continue
-        if "....." in line:
-            continue
-        # keep only lines with a trademark, product word, model code or maker sentence
-        tm = bool(RE_TRADEMARK.search(line))
-        ctx = bool(RE_MAKE_CONTEXT.search(line))
-        model = bool(RE_MODEL_NEAR.search(line))
-        if not (tm or ctx or model or RE_MAKER_LINE.search(line)):
-            continue
-        # each capitalised name on the line
         for m in RE_CAND.finditer(line):
-            term = m.group(1).strip(" .-&")
-            term = RE_NAME_TAIL.sub("", term).strip(" .-&") or term
-            end = m.end()
-            # "Genie GS-1930": the hyphenated last word is the model, not the maker
-            if (" " in term and m.group(1).endswith("-")
-                    and re.match(r"\d", line[end:end + 1])
-                    and _plausible(term.rsplit(" ", 1)[0])):
-                term = term.rsplit(" ", 1)[0]
-                end = m.start(1) + len(term)
-            if not _plausible(term):
+            got = _supported_name(line, m)
+            if not got:
                 continue
-            # needs: a model code right after (not a year or size), ™, or a maker
-            tail = line[end:end + 25]
-            mm = RE_MODEL_NEXT.match(tail)
-            if mm and RE_YEAR.fullmatch(mm.group(0).strip(" -")):
-                mm = None
-            if mm and is_measure(mm.group(0).strip(" -")):
-                mm = None
-            maker = bool(RE_MAKER_BEFORE.search(line[:m.start()]))
-            if not (RE_TRADEMARK.search(tail[:3]) or mm or maker):
-                continue
-            # a maker sentence may name three words: "Applied Test Systems"
-            more = re.match(r"\s+([A-Z][A-Za-z&\-]{2,})\b", line[end:])
-            if maker and not mm and more:
-                term, end = f"{term} {more.group(1)}", end + more.end()
-            # at a line start or after a colon: only with strong support (table cells)
-            after_colon = bool(RE_SENTENCE_START.search(line[:m.start()]))
-            at_start = bool(re.fullmatch(r"\s*(?:\d+[.)]\s*|[-*•]\s*)?",
-                                         line[:m.start()]))
-            if after_colon or at_start:
-                if line[:m.start()].rstrip().endswith((".", "!", "?", ";")):
-                    continue
-                if not _strong_support(tail, line[end:]):
-                    continue
-            # a field label ("Colour:") or part of a standard's name: skip
-            if tail[:1] in (":", "/", "="):
-                continue
-            if RE_STD_PREFIX.search(line[:m.start()]):
-                continue
-            # keep it, with page, line and position
-            key = term.lower()
-            found.setdefault(key, {"name": term, "occurrences": []})
-            found[key]["occurrences"].append({
+            term, end = got
+            found.setdefault(term.lower(), {"name": term, "occurrences": []})
+            found[term.lower()]["occurrences"].append({
                 "page": text.count("\f", 0, start) + 1,
                 "line_no": i + 1,
                 "pos": start + m.start(),
                 "end": start + end,
                 "line": _norm(line)[:300],
-                "trademark": tm, "make_context": ctx,
+                "trademark": bool(RE_TRADEMARK.search(line)),
+                "make_context": bool(RE_MAKE_CONTEXT.search(line)),
             })
     return list(found.values())
 
@@ -351,13 +344,13 @@ def _tail_moved_up(text, m, lines_up=4):
     le = text.find("\n", m.end())
     rest = text[m.end():le if le >= 0 else len(text)]
     if re.search(r"[.;!?]\s*$", rest):
-        return False                       # the brand's sentence ends here
+        return False
     above = text[max(0, ls - 600):ls].split("\n")
     seen = 0
     for line in reversed(above):
         t = line.strip()
         if not t or re.fullmatch(r"[\d.()a-z]{1,8}", t):
-            continue                       # blank or a clause number
+            continue
         seen += 1
         if t[:1].islower() and RE_EQUIV_TAIL.search(t):
             return True

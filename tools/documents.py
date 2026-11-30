@@ -50,10 +50,10 @@ def tender_documents(reference, text_dir=None):
 _QA_NUM = r"\s*(?:#|no\.?|n[oº]\.?)?\s*\d+"
 _QA_SEP = r"\s*(?:[:)\-]|\.(?!\d)|$)"
 RE_QUESTION = re.compile(
-    rf"^\s*(?:question{_QA_NUM}\b|q{_QA_NUM}{_QA_SEP})", re.I)
+    rf"^\s*(?:#+\s*)?(?:question{_QA_NUM}\b|q{_QA_NUM}{_QA_SEP})", re.I)
 # Answers are often unnumbered ("Answer:", "Response:").
 RE_ANSWER = re.compile(
-    rf"^\s*(?:(?i:answer|response|réponse|reply)\b"
+    rf"^\s*(?:#+\s*)?(?:(?i:answer|response|réponse|reply)\b"
     rf"|[AR]{_QA_NUM}{_QA_SEP}|[AR]\s*[:\-])")
 
 

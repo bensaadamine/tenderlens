@@ -99,12 +99,26 @@ RE_ADMIN_SECTION = re.compile(
     r"|basis of payment|invoic|\bwarrant(?:y|ies)\b", re.I)
 
 
+# The first line of a text read by Docling: there, a heading starts with #.
+DOCLING_MARK = "[read by Docling - a heading starts with #]"
+
+
+def _headings(body):
+    """For each line, its heading title, or "" when it is not a heading:
+    Docling marks its headings; otherwise the line's shape decides."""
+    if body and body[0].startswith(DOCLING_MARK):
+        return [l.lstrip("#").strip() if l.startswith("#") else ""
+                for l in body]
+    return [heading_title(body, i) if is_heading(l) else ""
+            for i, l in enumerate(body)]
+
+
 def section_index(body):
     """For each line, the nearest heading at or above it."""
     heads, cur = [""] * len(body), ""
-    for i, line in enumerate(body):
-        if is_heading(line):
-            cur = heading_title(body, i)[:90]
+    for i, title in enumerate(_headings(body)):
+        if title:
+            cur = title[:90]
         heads[i] = cur
     return heads
 
@@ -124,9 +138,8 @@ def scope_mask(body):
     mask = [False] * len(body)
     inside = False
     found = False
-    for i, line in enumerate(body):
-        if is_heading(line):
-            s = heading_title(body, i)
+    for i, s in enumerate(_headings(body)):
+        if s:
             if RE_ADMIN_HEAD.search(s):
                 inside = False
             elif RE_SPEC_HEAD.search(s):

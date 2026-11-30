@@ -20,7 +20,7 @@ from typing import Optional
 
 @dataclass(frozen=True)
 class Settings:
-    online: bool = False      # check unknown brand names on Wikidata (else its cache)
+    online: bool = False      # the M2 agent's Wikidata tool may look up new names
     agent: bool = False       # the M2 agent letters the brand names left open
     m3_agent: bool = False    # the M3 agent decides which spellings are the winner's
     m4_checks: Optional[str] = None  # M4's checks: None or "fixed"
@@ -37,8 +37,8 @@ class Settings:
 def add_args(ap):
     """The flags every command that runs the system shares."""
     ap.add_argument("--online", action="store_true",
-                    help="check brand names Wikidata's cache does not know, "
-                         "online (free, cached; Windows)")
+                    help="let the M2 agent look up on Wikidata names its "
+                         "cache does not know (free, cached; Windows)")
     ap.add_argument("--agent", action="store_true",
                     help="the M2 agent letters the brand names the rules "
                          "left open, a-f with a checked quote (LLM, Windows)")

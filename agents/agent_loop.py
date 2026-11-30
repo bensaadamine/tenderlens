@@ -84,7 +84,7 @@ def run_agent(spec, state, render, tools, is_open=None, ask=None,
 def default_asker(spec, models):
     """The Groq model, with the agent's tools on every call but the last."""
     from tools import llm
-    call = llm.json_asker(models, strong=True, max_tokens=spec.max_tokens,
+    call = llm.json_asker(models, max_tokens=spec.max_tokens,
                           tag=spec.tag)
 
     def ask(system, user, drop=()):

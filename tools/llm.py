@@ -1,35 +1,16 @@
 """
-THE MODEL - every agent call goes to one pinned model on Groq.
+THE MODEL - every agent call goes to one pinned model on Groq
+(gpt-oss-120b), through urllib: no SDK. Keys in .env: GROQ_API_KEY, and
+optionally GROQ_API_KEY2 (a second account, a second daily quota).
 
-    from tools import llm
-    llm.ask_json(system, user, strong=True, tools=[llm.tool(...)], tag="m2_agent")
+Every answer is cached (knowledge/cache/), keyed by the model, the prompt
+and the tools: asked again, the same question costs nothing and gives the
+same verdict; offline only the cache answers (NotCached otherwise). When a
+call fails the keys are tried in turn, the server's wait is respected, a
+key whose daily quota is used is skipped; when none can answer, the run
+stops and the next one resumes there. Tokens and failures are logged.
 
-gpt-oss-120b answers the agents ("strong"); the same model is used for every
-measurement, so verdicts do not drift. Groq speaks the OpenAI chat format,
-so there is one HTTP call and no SDK: urllib only.
-
-Keys go in .env (never committed):
-
-    GROQ_API_KEY=gsk_...      (free: console.groq.com)
-    GROQ_API_KEY2=gsk_...     (optional: a second account, a second daily quota)
-
-THE CACHE. Every answer is saved in knowledge/cache/llm_answers.json, keyed by the
-model, the prompt and the tools offered. Asked again, the same question is
-answered from there: free, and the same verdict. Offline
-(python tenderlens.py --offline ...) only the cache answers; a question it
-never saw raises NotCached, so a replay never pays silently.
-
-WHEN A CALL FAILS. The keys are tried in turn. "Too many tokens this
-minute": wait as long as the server says, then try again. "Daily quota
-used": that key is skipped for the rest of the run. When no key can answer,
-RuntimeError: the agents stop the run, and the next run resumes there -
-never a silent "no findings".
-
-Every call is logged in knowledge/logs/llm_usage.csv (tokens; cache hits too, with
-0 tokens) and every failure in knowledge/logs/llm_errors.csv.
-
-    python tenderlens.py llm           # the keys set, and one test call
-    python tenderlens.py llm --usage   # tokens spent, by agent
+    python tenderlens.py llm [--usage]
 """
 
 import csv
@@ -43,15 +24,29 @@ import urllib.error
 import urllib.request
 from tools import paths
 
+# Saved answers.
 CACHE_PATH = paths.LLM_CACHE
+
+# One row per call: tokens (cache hits too, at 0).
 USAGE_PATH = paths.LLM_USAGE
+
+# One row per failed call.
 ERRORS_PATH = paths.LLM_ERRORS
 
+# Groq's OpenAI-style address.
 BASE = "https://api.groq.com/openai/v1"
-FAST, STRONG = "openai/gpt-oss-20b", "openai/gpt-oss-120b"   # pinned
-KEYS = {"GROQ_API_KEY": "groq", "GROQ_API_KEY2": "groq#2"}   # env -> log name
-PASSES = 6            # rounds over the keys before giving up
-_spent = set()        # keys whose daily quota is used, for this run
+
+# The one pinned model: the same for every run and every measurement.
+MODEL = "openai/gpt-oss-120b"
+
+# The keys read from .env, and their names in the logs.
+KEYS = {"GROQ_API_KEY": "groq", "GROQ_API_KEY2": "groq#2"}
+
+# Rounds over the keys before giving up.
+PASSES = 6
+
+# Keys whose daily quota is used, for this run.
+_spent = set()
 
 
 class NoProvider(Exception):
@@ -99,44 +94,38 @@ def tool(name, description, properties=None, required=None):
                            "required": list(required or [])}}
 
 
-# ------------------------------------------------------------------- caching
-def _load_cache(path=None):
-    path = path or CACHE_PATH
+def _load_cache():
+    """Every saved answer."""
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(CACHE_PATH, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}
 
 
-def _save_cache(cache, path=None):
-    path = path or CACHE_PATH
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path + ".tmp", "w", encoding="utf-8") as f:
+def _save_cache(cache):
+    """Write the saved answers whole (a copy swapped in)."""
+    os.makedirs(os.path.dirname(CACHE_PATH) or ".", exist_ok=True)
+    with open(CACHE_PATH + ".tmp", "w", encoding="utf-8") as f:
         json.dump(cache, f, indent=1, sort_keys=True)
-    os.replace(path + ".tmp", path)
-
-
-def _key(model, system, user):
-    return hashlib.sha256((model + "\x00" + system + "\x00" + user)
-                          .encode("utf-8")).hexdigest()[:32]
+    os.replace(CACHE_PATH + ".tmp", CACHE_PATH)
 
 
 def cache_key(model, system, user, tools=None):
     """The question's place in the cache: other tools, other question."""
     if tools:
         system += "\x01" + json.dumps(tools, sort_keys=True)
-    return _key(model, system, user)
+    return hashlib.sha256((model + "\x00" + system + "\x00" + user)
+                          .encode("utf-8")).hexdigest()[:32]
 
 
-# ------------------------------------------------------------------ the call
-def ask(system, user, strong=False, max_tokens=1500, tools=None, tag="",
-        meta=None, timeout=60, verbose=False):
+def ask(system, user, max_tokens=1500, tools=None, tag="", meta=None,
+        timeout=60):
     """The model's answer, as text: from the cache if this question was
     asked before, else from Groq (and then saved). A tool call comes back
     as JSON text {"thought", "action", "args"}. meta (a dict) is filled
     with {"provider", "model", "cached"}."""
-    model = STRONG if strong else FAST
+    model = MODEL
     key = cache_key(model, system, user, tools)
     meta = {} if meta is None else meta
     hit = (_load_cache().get(key) or {}).get("answer", "")
@@ -148,8 +137,7 @@ def ask(system, user, strong=False, max_tokens=1500, tools=None, tag="",
         raise NotCached(f"not in the cache (offline replay, {tag or 'llm'})")
     if not available():
         raise NoProvider("set GROQ_API_KEY (free at console.groq.com)")
-    answer = _call(model, system, user, max_tokens, tools, tag, timeout,
-                   verbose)
+    answer = _call(model, system, user, max_tokens, tools, tag, timeout)
     cache = _load_cache()
     cache[key] = {"provider": "groq", "model": model, "answer": answer}
     _save_cache(cache)
@@ -157,7 +145,7 @@ def ask(system, user, strong=False, max_tokens=1500, tools=None, tag="",
     return answer
 
 
-def _call(model, system, user, max_tokens, tools, tag, timeout, verbose):
+def _call(model, system, user, max_tokens, tools, tag, timeout):
     """Try the keys in turn until one answers (see WHEN A CALL FAILS)."""
     errors = []
     for _ in range(PASSES):
@@ -171,11 +159,11 @@ def _call(model, system, user, max_tokens, tools, tag, timeout, verbose):
                 body = _http_body(e)
                 _log_error(tag, name, model, f"HTTP {e.code}", body)
                 slip = _tool_slip(body) if e.code == 400 else None
-                if slip:                  # a tool call, inside the error
+                if slip:
                     answer, usage = slip, {}
                 elif e.code == 400 and tools and re.search(
                         r"tool|function", body, re.I):
-                    tools, again = None, True     # ask again, prompt alone
+                    tools, again = None, True
                     errors.append(f"{name}: tools refused")
                     continue
                 elif e.code == 429 and re.search(r"per ?day", body, re.I):
@@ -190,29 +178,23 @@ def _call(model, system, user, max_tokens, tools, tag, timeout, verbose):
                         r"decommission|model.{0,40}not found", body, re.I):
                     raise RuntimeError(
                         f"{name}: pinned model {model} is not served any "
-                        f"more (HTTP {e.code}) - update FAST/STRONG in "
+                        f"more (HTTP {e.code}) - update MODEL in "
                         f"tools/llm.py and re-run the evals")
                 else:
                     errors.append(f"{name}: HTTP {e.code}")
                     continue
-            except Exception as e:        # network, timeout
+            except Exception as e:
                 _log_error(tag, name, model, type(e).__name__, str(e))
                 errors.append(f"{name}: {type(e).__name__}")
                 continue
             _log_usage(tag, model, usage, cached=False,
                        estimate=len(system + user + answer) // 4)
             if answer.strip():
-                if verbose:
-                    print(f"    [{name}/{model}]")
                 return answer
-            # a reasoning model that ran out of room answers nothing:
-            # ask again with more room (never cache an empty answer)
             _log_error(tag, name, model, "empty answer", "")
             errors.append(f"{name}: empty answer")
             max_tokens, again = min(max_tokens * 4, 16000), True
         if wait:
-            if verbose:
-                print(f"    [groq] waiting {wait:.0f}s")
             time.sleep(wait)
         elif not again:
             break
@@ -287,6 +269,7 @@ def _tool_slip(body):
 
 
 def _http_body(exc):
+    """The start of an HTTP error's body, as text."""
     try:
         return exc.read(4000).decode("utf-8", "replace")
     except Exception:
@@ -301,7 +284,7 @@ def _retry_after(exc):
         return 10.0
 
 
-# ---------------------------------------------------------------- JSON
+# A JSON object or list inside other text.
 RE_JSON = re.compile(r"\{.*\}|\[.*\]", re.S)
 
 
@@ -332,7 +315,7 @@ def json_asker(models, **kw):
     return call
 
 
-# ------------------------------------------------------------- the logs
+# The columns of the token log.
 USAGE_COLS = ["ts", "tag", "provider", "model", "cached", "prompt_tokens",
               "completion_tokens", "total_tokens", "estimated"]
 
@@ -364,6 +347,7 @@ def _log_usage(tag, model, usage, cached, estimate=0):
 
 
 def _log_error(tag, name, model, error, detail=""):
+    """One row per failed call."""
     _append(ERRORS_PATH, ["ts", "tag", "provider", "model", "error",
                           "detail"],
             [time.strftime("%Y-%m-%dT%H:%M:%S"), tag or "", name, model,
@@ -380,6 +364,7 @@ def usage_rows(path=None):
 
 
 def _tokens(r):
+    """A log row's tokens, as a number."""
     try:
         return int(float(r.get("total_tokens") or 0))
     except ValueError:
@@ -402,8 +387,9 @@ def answers_by_model(rows):
     return out
 
 
-# ---------------------------------------------------------------------- main
 def main():
+    """Command line: the keys and one test call, or (--usage) tokens by
+    agent."""
     if "--usage" in sys.argv:
         by_tag = {}
         for r in usage_rows():
@@ -420,12 +406,11 @@ def main():
         print("  GROQ_API_KEY=gsk_...")
         return 1
     print(f"keys: {', '.join(KEYS[e] for e in available())}; "
-          f"model: {STRONG}\ntesting ...")
+          f"model: {MODEL}\ntesting ...")
     try:
         print("  ->", ask_json("You answer only with JSON.",
                                'Is "Leica" a company? Answer {"company": '
-                               'true or false}.', verbose=True,
-                               tag="selftest"))
+                               'true or false}.', tag="selftest"))
     except Exception as e:
         print(f"  failed: {type(e).__name__}: {e}")
         return 1

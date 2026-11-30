@@ -47,3 +47,4 @@ M2_EVAL = os.path.join(RESULTS, "m2_eval")           # spec auditor vs labels
 LAW_EVAL = os.path.join(RESULTS, "law_eval")         # law search vs questions
 SPLIT_RUNS = os.path.join(RESULTS, "splits")         # split-purchase runs
 STUDY = os.path.join(RESULTS, "feasibility_study")   # deliverables/crispdm
+DOCLING = os.path.join(RESULTS, "docling")           # tests/docling_probe

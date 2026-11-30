@@ -825,12 +825,15 @@ AGENTS = [
                 "equivalent accepted?",
      "tools": "search, read, equivalents, wikidata, classify (a\u2013f with "
               "a quote), finish",
-     "code_keeps": "Rules find the names and settle what the text decides "
-                   "exactly (\u201cor equivalent\u201d, the standard clause, "
-                   "approved lists). Every verdict must quote the document; "
-                   "an \u201cf\u201d quote must hold the brand.",
-     "measured": "Held-out names (never tuned on): 34 of 35 right; rules "
-                 "alone found 1 of 8 lock-ins, with the agent 8 of 8.",
+     "code_keeps": "Rules find the names and clear what the text settles "
+                   "exactly (\u201cor equivalent\u201d, the standard "
+                   "clause); a local model (Gemma, no quota) letters the "
+                   "rest, and the agent checks its findings and what it "
+                   "left open. Every verdict must quote the document; an "
+                   "\u201cf\u201d quote must hold the brand.",
+     "measured": "Held-out names (never tuned on): 37 of 37 right, 8 of 8 "
+                 "lock-ins found; the local model cleared no real lock-in "
+                 "and left the agent a third of the names.",
      "doc": "docs/agents/M2_spec_auditor.md", "rule": "no-brand"},
     {"name": "Supplier identity", "code": "M3", "reads": "the award file",
      "decides": "Are these spellings of the winner one company?",

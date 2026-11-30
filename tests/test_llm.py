@@ -75,8 +75,8 @@ def main():
         run("t", "without")
         check("the tools offered are part of the question (two calls)",
               seen and seen[0][2] is None
-              and llm.cache_key(llm.FAST, "s", "t", T)
-              != llm.cache_key(llm.FAST, "s", "t"))
+              and llm.cache_key(llm.MODEL, "s", "t", T)
+              != llm.cache_key(llm.MODEL, "s", "t"))
         check("the second time, the same question comes from the cache",
               run("t", "never sent") == "without" and not seen)
         rows = llm.usage_rows()
@@ -98,7 +98,7 @@ def main():
               or got == "from key 2")
         got = run("q4", err(404, "model not found"))
         check("a retired model says so, never switches model",
-              "pinned model openai/gpt-oss-20b is not served" in got)
+              f"pinned model {llm.MODEL} is not served" in got)
         got = run("q5", OSError("down"), OSError("down"))
         check("a network error on both keys is an error, not an answer",
               got.startswith("raised: every provider failed")
@@ -124,16 +124,16 @@ def main():
             missed = True
         check("offline: the cache answers, a miss is reported, nothing sent",
               hit == "without" and missed
-              and meta == {"provider": "groq", "model": llm.FAST,
+              and meta == {"provider": "groq", "model": llm.MODEL,
                            "cached": True})
         models = collections.Counter()
         llm.json_asker(models)("s", "t") if False else None
         os.environ.pop("TENDERLENS_OFFLINE")
         script[:] = ['{"a": 1}']
-        got = llm.json_asker(models, strong=True)("s", "json q")
+        got = llm.json_asker(models)("s", "json q")
         check("an agent's asker reads JSON and counts the model that "
               "answered", got == {"a": 1}
-              and models == {f"groq/{llm.STRONG}": 1})
+              and models == {f"groq/{llm.MODEL}": 1})
         os.environ.pop("GROQ_API_KEY")
         os.environ.pop("GROQ_API_KEY2")
         try:

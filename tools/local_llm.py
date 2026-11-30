@@ -22,8 +22,12 @@ import urllib.request
 from tools.llm import load_dotenv
 from tools import paths
 
-load_dotenv()                     # TENDERLENS_LOCAL_MODEL / OLLAMA_URL in .env
+load_dotenv()
+
+# Saved answers.
 CACHE = paths.LOCAL_LLM_CACHE
+
+# Seconds to wait for one answer.
 TIMEOUT = 180
 
 
@@ -33,19 +37,23 @@ class Unavailable(RuntimeError):
 
 
 def model():
+    """The answering model's name."""
     return os.environ.get("TENDERLENS_LOCAL_MODEL", "gemma4:e4b")
 
 
 def url():
+    """Where Ollama listens."""
     return os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
 
 
 def _key(system, user):
+    """The question's place in the cache."""
     h = hashlib.sha256((system + "\x00" + user).encode("utf-8")).hexdigest()
     return f"{model()}|{h[:32]}"
 
 
 def _load():
+    """Every saved answer."""
     if os.path.exists(CACHE):
         with io.open(CACHE, encoding="utf-8") as f:
             return json.load(f)
@@ -53,6 +61,7 @@ def _load():
 
 
 def _save(cache):
+    """Write the saved answers whole (a copy swapped in)."""
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
     tmp = CACHE + ".part"
     with io.open(tmp, "w", encoding="utf-8") as f:
@@ -66,9 +75,9 @@ def status(timeout=1.5):
         with urllib.request.urlopen(url() + "/api/tags", timeout=timeout) as r:
             names = [m.get("name", "") for m in json.load(r).get("models", [])]
     except (urllib.error.URLError, OSError, ValueError):
-        return False, (f"The local model is not running. Start Ollama (open "
-                       f"the Ollama app, or run: ollama serve), then ask "
-                       f"again.")
+        return False, ("The local model is not running. Start Ollama (open "
+                       "the Ollama app, or run: ollama serve), then ask "
+                       "again.")
     want = model()
     if not any(n == want or n == want + ":latest" for n in names):
         return False, (f"Ollama is running but {want} is not installed. Run: "
@@ -76,12 +85,10 @@ def status(timeout=1.5):
     return True, f"Answers by {want}, on this computer."
 
 
-# A small model writing JSON can fall into repeating itself until Ollama
-# aborts it ("token repeat limit reached"). Three guards: the answer's shape
-# is given as a JSON schema (Ollama constrains the output to it), repetition
-# is penalised and the length capped, and a looping answer is asked once
-# more with more variety.
+# The first try: no randomness, repetition penalised, the length capped.
 OPTIONS = {"temperature": 0, "repeat_penalty": 1.15, "num_predict": 1200}
+
+# A looping answer ("token repeat limit reached") is asked once more, varied.
 RETRY = {"temperature": 0.4, "repeat_penalty": 1.3, "num_predict": 1200}
 
 
@@ -121,13 +128,13 @@ def ask_json(system, user, cache_only=False, num_ctx=8192, schema=None,
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:200]
             if "repeat" in detail and opts is OPTIONS:
-                continue                    # looping: once more, varied
+                continue
             hint = (f" (is the model pulled? ollama pull {model()})"
                     if e.code == 404 or "not found" in detail else "")
             raise Unavailable(f"Ollama answered {e.code}: {detail}{hint}")
-        except (urllib.error.URLError, OSError) as e:
-            raise Unavailable(f"the local model is not running: start Ollama "
-                              f"(open the Ollama app, or run: ollama serve)")
+        except (urllib.error.URLError, OSError):
+            raise Unavailable("the local model is not running: start Ollama "
+                              "(open the Ollama app, or run: ollama serve)")
     text = (data.get("message") or {}).get("content") or ""
     try:
         reply = json.loads(text)
@@ -141,12 +148,15 @@ def ask_json(system, user, cache_only=False, num_ctx=8192, schema=None,
     return reply
 
 
-# ------------------------------------------------------------ embeddings
+# Saved embeddings.
 EMBED_CACHE = paths.EMBEDDINGS
+
+# Texts per embedding call.
 EMBED_BATCH = 32
 
 
 def embed_model():
+    """The embedding model's name."""
     return os.environ.get("TENDERLENS_EMBED_MODEL", "embeddinggemma")
 
 
@@ -161,6 +171,7 @@ def _prompted(text, kind, title=""):
 
 
 def _ekey(text):
+    """An embedding's place in the cache."""
     return embed_model() + "|" + hashlib.sha256(
         text.encode("utf-8")).hexdigest()[:32]
 

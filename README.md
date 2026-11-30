@@ -18,7 +18,7 @@ A **hybrid multi-agent system**: **rules where exactness matters** (what a notic
 
 | Agent | Reads | Decides | Doc |
 |---|---|---|---|
-| **1. Spec auditor** (M2) | the tender documents | is this name a brand the bidder must supply, with no "or equivalent"? Rules find the names and settle what the text decides exactly; the agent letters the rest a–f with a checked quote. Held-out: 36 of 37 right | [M2_spec_auditor.md](docs/agents/M2_spec_auditor.md) |
+| **1. Spec auditor** (M2) | the tender documents | is this name a brand the bidder must supply, with no "or equivalent"? Rules find the names and clear what the text settles exactly; a local model (Gemma, no quota) letters the rest a–f; the agent checks its findings and what it could not decide, with a checked quote. Held-out: 37 of 37 right | [M2_spec_auditor.md](docs/agents/M2_spec_auditor.md) |
 | **2. Supplier identity** (M3) | the award file | are these spellings of the winner one company? Who won, and does this buyer keep choosing them (context) | [M3_investigator.md](docs/agents/M3_investigator.md) |
 | **3. Split-purchase agent** | the award file alone | are these contracts, each under the $25,000 limit for buying without bids, one need cut into pieces? | [split_agent.md](docs/agents/split_agent.md) |
 | **4. Coordinator** (M4) | what M1–M3 found | gathers the evidence, has agent 2 check the winner's other spellings (the brand may be the winner's under another name), shows the winner's other awards, checks every quote, scores, decides alert / watch / close. Its routing rules come from measured errors (declared signals alone sent 194 of 200 tenders to watch) | [M4_case_builder.md](docs/agents/M4_case_builder.md) |
@@ -67,14 +67,14 @@ Everything starts from `python tenderlens.py <command>` (`-h` for the list); it 
 
 ```bash
 pip install -r requirements.txt     # requests, pdfminer.six, pymupdf, rapidocr-onnxruntime, openpyxl,
-                                    # langgraph, fastapi, uvicorn
+                                    # docling (new PDFs; its models download once), langgraph, fastapi, uvicorn
 ```
 
 No `pandas` needed: the pipeline is the standard library plus those packages.
 
 **Agents 1–3 (Groq).** Keys go in `.env` (never committed): `GROQ_API_KEY=...`, optionally `GROQ_API_KEY2=...` (a second account: same model, twice the calls a minute and the daily quota). Groq's gpt-oss-120b answers every call (`tools/llm.py`); when its daily quota is spent the run stops and the next run resumes there. `python tenderlens.py llm` shows the models; `--usage` the tokens spent.
 
-**The rules assistant (local).** Install [Ollama](https://ollama.com), then `ollama pull gemma4:e4b` (answers) and `ollama pull embeddinggemma` (search by meaning). `TENDERLENS_LOCAL_MODEL`, `TENDERLENS_EMBED_MODEL` and `OLLAMA_URL` can be set in `.env`. Nothing leaves the computer.
+**The local model (M2's first pass and the rules assistant).** Install [Ollama](https://ollama.com), then `ollama pull gemma4:e4b` (answers) and `ollama pull embeddinggemma` (search by meaning). `TENDERLENS_LOCAL_MODEL`, `TENDERLENS_EMBED_MODEL` and `OLLAMA_URL` can be set in `.env`. Nothing leaves the computer.
 
 **Offline.** `python tenderlens.py --offline <command>` takes model answers from the caches only: a missing one is reported, never paid, and no key is needed.
 
@@ -98,7 +98,7 @@ First time, for one category (example 2510, motor vehicles):
 ```bash
 python tenderlens.py prepare profile                  # notices feed (reuses data/tenders.csv)
 python tenderlens.py prepare docs --only 2510 --per-cat 0
-python tenderlens.py prepare text                     # extract text (OCR for scans) -> data/text/
+python tenderlens.py prepare text                     # extract text -> data/text/ (new PDFs: Docling)
 python tenderlens.py awards --fetch                   # award notices, once
 python tenderlens.py run --group 2510 --online        # its past tenders, rules only (free)
 ```
@@ -123,7 +123,7 @@ schtasks /Create /SC WEEKLY /D MON /ST 08:00 /TN TenderLens-update /TR "cmd /c c
 
 | flag | effect |
 |---|---|
-| `--online` | check brand names on Wikidata (free, cached) |
+| `--online` | let the M2 agent check brand names on Wikidata (free, cached) |
 | `--agent` | the M2 agent letters every brand candidate a–f with a quote (LLM) |
 | `--m3-agent` | the M3 agent decides which spellings of the winner are the same company (LLM) |
 | `--m4-checks` | before ranking a case with a brand finding, M4 sends each finding back to the M2 agent and the winner's spellings to the M3 agent, in a fixed order (LLM) |
@@ -197,9 +197,9 @@ Six families, each with its history (read by the rules) and its new tenders read
 
 - **Two cases to review.** 2510: an Axis camera required with no equivalent (probably real). 4111: blood-alcohol kits (false: six containers approved by law; the rules now clear it, the case closes at its next online run).
 - **Real lock-ins are rare.** In 102 tenders drawn at random (17 per family), 2 by reading the requirements. The rules raise one of them for the agent ("approved distributor of Applied Test Systems"); the other names a model by part number only.
-- **Spec auditor on the held-out names** (never used for tuning): 36 of 37 right, 8 of 8 lock-ins found, 1 false finding (Conviron, the buyer's own equipment, called a lock-in) - online run 2026-11-29.
+- **Spec auditor on the held-out names** (never used for tuning): 37 of 37 right, 8 of 8 lock-ins found, no false finding - online run 2026-11-30, with Gemma before the agent.
 - **Split purchases:** 15 groups in all goods, blind labels 2 split, 10 separate, 3 unclear. Rules alone: 10 of 15, 3 false splits. Agent (first run): 9 of the 12 it decided, 2 false splits; the quote check stopped 2 more. Its two errors quoted generic phrases ("Office Seating"), so a split quote must now be specific to the group; to re-run.
-- **General rules added from measured errors:** furniture call-ups flagged on deadline + "no trade agreement"; French words and measurements read as brands; equivalents accepted in other words; awards matched by a reused solicitation number; lists the buyer calls approved products.
+- **General rules added from measured errors:** furniture call-ups flagged on deadline + "no trade agreement"; French words and measurements read as brands; equivalents accepted in other words; awards matched by a reused solicitation number; lists the buyer calls approved products. On 2026-11-30 the brand rules among them were handed to a local model (Gemma), measured first on 201 labelled names: no real lock-in lost, and the agent sees about a third of the names it saw before.
 - **Dropped, with reasons:** contract value growth (the award file keeps one row per contract, old values overwritten); complaints to the trade tribunal as ground truth (about 70 a year for all federal purchasing, too few in our families: future work); level 2, the comparison of numbers with peer tenders (built, measured, found nothing in 803 cases: removed 2026-11-30); the synthetic test (brands planted mechanically in copies of tenders: an upper bound, hard to defend, removed 2026-11-30 - the real labelled sets measure better).
 
 ---

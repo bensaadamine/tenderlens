@@ -6,7 +6,7 @@ THE DEMO - the system on seven chosen tenders, two ways, side by side.
 
 Each tender is here for one reason (TENDERS below). The two setups:
 
-    rules     M1-M4 on rules only (brand names checked on Wikidata)
+    rules     M1-M4 without the Groq agents (brand names: rules, then Gemma)
     agents    every agent: M2 letters every open brand name, M3 decides
               which spellings are the winner's company, M4 runs its checks
               before ranking
@@ -47,9 +47,9 @@ SETUPS = {
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--offline", action="store_true",
-                    help="no network: Wikidata and model answers from the "
-                         "caches only; a missing answer is reported, never "
-                         "paid")
+                    help="no network: Wikidata and every model's answers "
+                         "from the caches only; a missing answer is "
+                         "reported, never paid")
     ap.add_argument("--setups", nargs="+", choices=list(SETUPS),
                     default=list(SETUPS))
     a = ap.parse_args()

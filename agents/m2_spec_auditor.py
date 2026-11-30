@@ -47,11 +47,7 @@ class AgentUnavailable(RuntimeError):
 
 def _llm_available():
     """Can a model answer (a key is set, or an offline replay)?"""
-    try:
-        from tools import llm
-        return bool(llm.available()) or llm.offline()
-    except Exception:
-        return False
+    return bool(llm.available()) or llm.offline()
 
 
 def audit(reference, online=False, agent=False, title="", on_outage="stop"):

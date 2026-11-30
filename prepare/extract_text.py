@@ -6,20 +6,26 @@ component reads (the agents quote these lines):
 
     data/text/<unspsc4>/<reference>__<file>.txt
 
-    PDF    its text, page by page (pdfminer). A page with almost no text but
-           an image is a scan: it is read by OCR (PyMuPDF draws the page,
-           RapidOCR reads it), under a line saying so - OCR can misread or
-           glue words, so a quote from it is checked against the PDF.
+    PDF    read for the first time: by Docling (IBM's open-source reader:
+           layout, tables, OCR; models download once), each page from top
+           to bottom, headings marked #, one table cell per line, long
+           paragraphs cut at sentence ends. Read before (and when Docling
+           is not installed or fails): page by page with pdfminer; a page
+           with almost no text but an image is read by OCR (PyMuPDF draws
+           it, RapidOCR reads it), under a line saying so.
     Excel  every filled cell of every sheet, one line per row.
     Word   .docx: its paragraphs. (Old .doc files and .zip archives are not
            read: 3 of about 6,000 documents.)
 
 Text already extracted is reused, so a weekly run only reads new documents.
+With --docling, a tender read before is read again by Docling; the text it
+replaces is kept in data/previous/text/.
 
     python tenderlens.py prepare text
     python tenderlens.py prepare text --upgrade   # once: OCR and full Excel
                                                   # for documents read before
     python tenderlens.py prepare text --limit 50  # quick test
+    python tenderlens.py prepare text --docling cb-461-49881165
 
 (The project's first feasibility study - do these documents carry
 specifications at all? - lives in deliverables/crispdm/spec_inspection.py.)
@@ -31,9 +37,11 @@ import csv
 import html
 import os
 import re
+import shutil
 import sys
 import zipfile
 from tools import paths
+from tools.sections import DOCLING_MARK
 
 csv.field_size_limit(10_000_000)
 
@@ -140,6 +148,57 @@ def xlsx_text(path):
 READERS = {"pdf": pdf_text, "docx": docx_text, "xlsx": xlsx_text}
 
 
+# Docling's reader, made once (its models load slowly).
+_DOCLING = []
+
+# A sentence end inside a long paragraph: the brand rules read short lines.
+RE_SENTENCE_END = re.compile(r"(?<=[.;!?])\s+(?=[A-Z(\"'])")
+
+# Paragraphs longer than this are cut at their sentence ends.
+LONGEST_LINE = 200
+
+
+def _block_lines(item):
+    """One block Docling found, as our lines: a heading starts with #, a
+    table gives one cell per line, a long paragraph is cut at its sentence
+    ends."""
+    from docling_core.types.doc import DocItemLabel
+    cells = getattr(getattr(item, "data", None), "table_cells", None)
+    if cells is not None:
+        cells = sorted(cells, key=lambda c: (c.start_row_offset_idx,
+                                             c.start_col_offset_idx))
+        return [" ".join(c.text.split()) for c in cells if c.text.strip()]
+    text = " ".join((getattr(item, "text", "") or "").split())
+    if not text:
+        return []
+    if item.label in (DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE):
+        return ["# " + text]
+    return RE_SENTENCE_END.split(text) if len(text) > LONGEST_LINE else [text]
+
+
+def docling_text(path):
+    """A PDF read by Docling, each page from top to bottom (the position of
+    each block on the page, not Docling's reading order): a first line
+    saying so, a blank line after each block, each page ending with a form
+    feed (as pdf_text)."""
+    if not _DOCLING:
+        from docling.document_converter import DocumentConverter
+        _DOCLING.append(DocumentConverter())
+    doc = _DOCLING[0].convert(path).document
+    pages = {n: [] for n in doc.pages}
+    for item, _level in doc.iterate_items():
+        for p in (getattr(item, "prov", None) or [])[:1]:
+            height = doc.pages[p.page_no].size.height
+            top = p.bbox.to_top_left_origin(height).t
+            pages.setdefault(p.page_no, []).append((top, _block_lines(item)))
+    out = [DOCLING_MARK]
+    for n in sorted(pages):
+        for _top, lines in sorted(pages[n], key=lambda b: b[0]):
+            out += lines + [""]
+        out.append("\f")
+    return "\n".join(out)
+
+
 def get_text(path, kind, max_pages=0):
     if kind == "pdf":
         return pdf_text(path, max_pages)
@@ -211,6 +270,8 @@ def main():
     ap.add_argument("--kinds", default="pdf,docx,xlsx")
     ap.add_argument("--refresh", action="store_true",
                     help="ignore the text already extracted and do it again")
+    ap.add_argument("--docling", nargs="+", metavar="REF", default=[],
+                    help="read these tenders' PDFs with Docling again")
     ap.add_argument("--upgrade", action="store_true",
                     help="read again the documents extracted before OCR and "
                          "full Excel reading (scanned pages, Excel files)")
@@ -220,6 +281,7 @@ def main():
 
     docs = load_manifest(args.manifest)
     done = reused = failed = skipped = 0
+    use_docling = True
     for r in docs:
         if args.limit and done + reused + failed >= args.limit:
             break
@@ -228,14 +290,41 @@ def main():
             skipped += 1
             continue
         cache = cache_path(args.text_dir, r)
+        if args.docling:
+            if r.get("reference") not in args.docling or kind != "pdf":
+                continue
+            if os.path.exists(cache):
+                old = os.path.join(paths.PREVIOUS, "text",
+                                   os.path.relpath(cache, args.text_dir))
+                os.makedirs(os.path.dirname(old), exist_ok=True)
+                shutil.copy2(cache, old)
+            with open(cache, "w", encoding="utf-8") as fh:
+                fh.write(docling_text(r["local_path"]))
+            done += 1
+            print(f"  read by Docling: {os.path.basename(cache)}")
+            continue
         if os.path.exists(cache) and not args.refresh:
             with open(cache, encoding="utf-8", errors="replace") as fh:
                 if not (args.upgrade and needs_upgrade(kind, fh.read())):
                     reused += 1
                     continue
+        new = not os.path.exists(cache)
         os.makedirs(os.path.dirname(cache), exist_ok=True)
         try:
-            txt = get_text(r["local_path"], kind, args.max_pages)
+            txt = None
+            if kind == "pdf" and new and use_docling:
+                try:
+                    txt = docling_text(r["local_path"])
+                except ImportError:
+                    use_docling = False
+                    print("  Docling is not installed (pip install docling): "
+                          "new PDFs are read the usual way")
+                except Exception as e:
+                    print(f"  Docling could not read "
+                          f"{os.path.basename(r['local_path'])} "
+                          f"({type(e).__name__}): read the usual way")
+            if txt is None:
+                txt = get_text(r["local_path"], kind, args.max_pages)
         except Exception as e:
             failed += 1
             print(f"  unreadable: {os.path.basename(r['local_path'])} "

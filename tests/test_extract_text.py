@@ -36,6 +36,35 @@ def main():
           == ["Engine: Honda GX390 or equivalent", "A & B"])
 
     try:
+        from docling_core.types.doc import (BoundingBox, CoordOrigin,
+                                            DocItemLabel, DoclingDocument,
+                                            ProvenanceItem, Size)
+    except ImportError:
+        print("skipped (not installed: docling): the Docling reader")
+    else:
+        doc = DoclingDocument(name="t")
+        doc.add_page(page_no=1, size=Size(width=600, height=800))
+
+        def at(top):
+            return ProvenanceItem(page_no=1, charspan=(0, 1), bbox=BoundingBox(
+                l=50, t=800 - top, r=550, b=788 - top,
+                coord_origin=CoordOrigin.BOTTOMLEFT))
+        doc.add_heading("1. Background", prov=at(150))
+        doc.add_text(DocItemLabel.TEXT, "It must include a Gamry Interface "
+                     "5000E. " * 30, prov=at(200))
+        doc.add_heading("ANNEX A - STATEMENT OF REQUIREMENT", prov=at(80))
+        x._DOCLING[:] = [type("C", (), {"convert": lambda self, p: type(
+            "R", (), {"document": doc})()})()]
+        lines = x.docling_text("x.pdf").split("\n")
+        x._DOCLING[:] = []
+        check("Docling: each page top to bottom, headings marked, long "
+              "paragraphs cut",
+              lines[1] == "# ANNEX A - STATEMENT OF REQUIREMENT"
+              and lines[3] == "# 1. Background"
+              and lines[5] == "It must include a Gamry Interface 5000E."
+              and lines[-1] == "\f")
+
+    try:
         import openpyxl
         import pymupdf
         import rapidocr_onnxruntime  # noqa: F401
