@@ -19,10 +19,6 @@ from tools.documents import (amendment_view, is_amendment, question_mask,
                        requirement_view, tender_documents)
 from tools.wikidata import load_cache, verify_brand
 
-try:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
-    pass
 
 # One or two capitalised words: a possible brand name.
 RE_CAND = re.compile(

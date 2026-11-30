@@ -227,15 +227,15 @@ def main():
 
     # ---- brand = winner: every word of the brand, not its first one
     check("a brand matches its maker, every word: Ford, Zurich Instruments",
-          m4._brand_matches("Ford", "FORD MOTOR COMPANY OF CANADA")
-          and m4._brand_matches("Zurich Instruments", "ZURICH INSTRUMENTS AG"))
+          names.part_of("Ford", "FORD MOTOR COMPANY OF CANADA")
+          and names.part_of("Zurich Instruments", "ZURICH INSTRUMENTS AG"))
     check("a shared first word is not identity: General Electric vs "
-          "General Motors", not m4._brand_matches("General Electric",
+          "General Motors", not names.part_of("General Electric",
                                                   "GENERAL MOTORS OF CANADA"))
     check("a short identifier counts: GE Healthcare is not Siemens "
-          "Healthcare", not m4._brand_matches("GE Healthcare",
+          "Healthcare", not names.part_of("GE Healthcare",
                                               "SIEMENS HEALTHCARE LIMITED")
-          and m4._brand_matches("GE Healthcare", "GE HEALTHCARE CANADA INC"))
+          and names.part_of("GE Healthcare", "GE HEALTHCARE CANADA INC"))
     ge = {"kind": "brand_without_equivalent", "brand": "General Electric",
           "claim": "x", "level": 1,
           "source": {"file": "01_rfp.pdf", "where": "p1", "line": "GE",

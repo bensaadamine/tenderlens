@@ -1,31 +1,15 @@
 """
 THE RULES ASSISTANT - answers an auditor's question about the procurement
-rules, only from the official texts, with checked quotes. It runs on a
-LOCAL model (Gemma 4B through Ollama, tools/local_llm.py): no quota, nothing
-leaves the computer.
+rules, only from the official texts, on a local model (Gemma via Ollama):
 
-A small model is unreliable in a free tool loop, so the code drives three
-steps (retrieval-augmented generation):
-    1. PLAN    the model rewrites the question as search words, in the
-               texts' own vocabulary ("split" -> "divide procurement")
-    2. SEARCH  the code searches the law texts (tools/law_index.py): hybrid,
-               keywords (BM25) and meaning (embeddings) fused (keywords only
-               if the embedding model is missing), with the question and
-               with those words; the best passages go on
-    3. ANSWER  the model answers from those passages only:
-               {"answer", "citations": [{"id", "quote"}]} or {"not_found"}
+    1. PLAN    the model turns the question into search words
+    2. SEARCH  the code searches the law texts (tools/law_index.py)
+    3. ANSWER  the model answers from those passages, with quotes
 
-What stays in CODE, never left to the model:
-  * every quote must appear, word for word, in the passage it cites, and
-    that passage must be one of those shown; otherwise the answer is
-    refused and the model gets ONE more try, told why;
-  * an answer needs at least one valid citation;
-  * no model (Rules mode, Ollama not running, replay without the answer):
-    the passages the search finds are returned instead.
-It explains what the texts say; it never gives legal advice.
+Kept in code: every quote must be, word for word, in a passage shown (one
+retry otherwise); no model -> the passages found are shown instead.
 
     python tenderlens.py ask "Can a buyer split a purchase?"
-    python tenderlens.py ask --search-only "..."
 """
 
 import argparse
@@ -33,14 +17,13 @@ import sys
 
 from tools import law_index, names
 
-try:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
-    pass
 
-SHOWN = 6               # passages given to the model
+# passages given to the model
+SHOWN = 6
+# longest passage shown
 PASSAGE_CHARS = 1200
 
+# instructions: turn the question into search words
 PLAN = """You turn an auditor's question about Canadian federal procurement
 into search words for the official texts (regulations, trade agreements,
 Supply Manual). Use the texts' own vocabulary: e.g. "split a purchase" ->
@@ -48,6 +31,7 @@ Supply Manual). Use the texts' own vocabulary: e.g. "split a purchase" ->
 name technical specifications"; "sole source" -> "limited tendering without
 soliciting bids". Reply with JSON only: {"search": "<8-15 words>"}"""
 
+# instructions: answer from the passages, with quotes
 ANSWER = """You help a Canadian government auditor understand federal
 procurement rules. Answer ONLY from the PASSAGES below. Explain what they
 say, in plain words, in 2-5 sentences; never give legal advice; never cite
@@ -60,10 +44,10 @@ Reply with JSON only, either
 or {"not_found": "<one sentence: what is missing>"}"""
 
 
-# The shapes of Gemma's two answers, given to Ollama as JSON schemas: the
-# model can only write these fields.
+# the plan's JSON shape
 PLAN_SCHEMA = {"type": "object", "properties": {"search": {"type": "string"}},
                "required": ["search"]}
+# the answer's JSON shape
 ANSWER_SCHEMA = {"type": "object", "properties": {
     "answer": {"type": "string"},
     "citations": {"type": "array", "maxItems": 4, "items": {
@@ -74,18 +58,19 @@ ANSWER_SCHEMA = {"type": "object", "properties": {
 
 
 def show(p):
+    """A passage as the model sees it."""
     return (f"[{p['id']}] {p['title']}" + (f" - {p['section']}"
                                            if p["section"] else "")
             + f"\n{p['text'][:PASSAGE_CHARS]}")
 
 
 def quote_in(quote, text):
-    """The quote's words appear in the passage, in order, as words."""
+    """Are the quote's words in the passage, in order?"""
     return len(names.words(quote)) >= 3 and names.says(text, quote)
 
 
 def check_citations(cits, index, shown):
-    """(valid citations, notes for the model)."""
+    """The valid citations, and notes for the model on the others."""
     ok, notes = [], []
     for c in cits if isinstance(cits, list) else []:
         if not isinstance(c, dict):
@@ -115,12 +100,7 @@ def merge(*lists, k=SHOWN):
 
 def ask_rules(question, index=None, ask=None, model=True, cache_only=False,
               embed=None):
-    """Answer one question. Returns {"answer", "citations", "not_found",
-    "passages", "search", "steps", "stop_reason", "trace", "model"}.
-    ask(system, user) -> dict is the model (default: the local one);
-    embed(texts, kind, titles) -> vectors makes the search hybrid (default:
-    the local embedding model; unavailable -> keywords only);
-    model=False: keywords only, no model of any kind (Rules mode)."""
+    """Answer one question: plan, search, answer, check the quotes."""
     index = index or law_index.load()
     out = {"answer": "", "citations": [], "not_found": "", "search": "",
            "passages": [], "steps": 0, "trace": [], "model": "",
@@ -139,6 +119,7 @@ def ask_rules(question, index=None, ask=None, model=True, cache_only=False,
             embed = lambda *x: local_llm.embed(*x, cache_only=cache_only)
 
     def find(text):
+        """Search the law texts (hybrid, or keywords without embeddings)."""
         try:
             index.attach_vectors(embed)
             qvec = embed([text], "query", None)[0]
@@ -188,6 +169,7 @@ def ask_rules(question, index=None, ask=None, model=True, cache_only=False,
 
 
 def main():
+    """The command: ask one question."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("question", nargs="+")
     ap.add_argument("--search-only", action="store_true",

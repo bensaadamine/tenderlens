@@ -65,10 +65,6 @@ from pipeline import settings
 from pipeline.settings import Settings
 from tools import paths
 
-try:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
-    pass
 
 # "observations" (requirements counted for level 2, removed 2026-11-30) is
 # kept as a column so the registers already written stay readable.

@@ -1,5 +1,8 @@
-
-
+"""
+M1 - NOTICE RULES. What the notice itself says about one tender: an
+advance award notice, a limited-tendering procedure, a bidding window short
+for its own method, no trade agreement. Signals only rank a case (M4).
+"""
 import argparse
 import collections
 import csv
@@ -8,59 +11,63 @@ import json
 import os
 import re
 import statistics
-import sys
 from datetime import datetime
 from tools import paths
 
 csv.field_size_limit(10_000_000)
 
-try:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
-    pass
 
+# the notice file
 TENDERS = paths.TENDERS
+# the documents' text
 TEXT_DIR = paths.TEXT
 
+# column: the tender's reference
 C_REF = "referenceNumber-numeroReference"
+# column: its title
 C_TITLE = "title-titre-eng"
+# column: publication date
 C_PUB = "publicationDate-datePublication"
+# column: closing date
 C_CLOSE = "tenderClosingDate-appelOffresDateCloture"
+# column: procurement method
 C_METHOD = "procurementMethod-methodeApprovisionnement-eng"
+# column: notice type
 C_NOTICE = "noticeType-avisType-eng"
+# column: trade agreements
 C_TRADE = "tradeAgreements-accordsCommerciaux-eng"
+# column: product codes
 C_UNSPSC = "unspsc"
+# column: the buyer
 C_ENTITY = "contractingEntityName-nomEntitContractante-eng"
+# column: open, closed, cancelled...
 C_STATUS = "tenderStatus-appelOffresStatut-eng"
 
+# an advance contract award notice
 RE_ACAN = re.compile(r"advance contract award", re.I)
+# a limited-tendering procedure
 RE_LIMITED = re.compile(r"limited tendering|non-competitive", re.I)
-# Selective tendering: only suppliers already qualified (a supply arrangement,
-# a standing offer) may bid; they were put in competition when the list was
-# made, so a short window is normal there.
+# selective tendering: only pre-qualified suppliers bid, so a short window is
+# normal
 RE_SELECTIVE = re.compile(r"selective tendering", re.I)
 
 
 def is_acan(row):
-    """An Advance Contract Award Notice: the buyer names its supplier in
-    advance and other suppliers may object."""
+    """Is this an advance contract award notice (the supplier named in
+    advance)?"""
     row = row or {}
     return bool(RE_ACAN.search((row.get(C_METHOD) or "").strip())
                 or RE_ACAN.search((row.get(C_NOTICE) or "").strip()))
 
-# The limited-tendering reason field is not read (decision 51): limited
-# tendering never carries a filed reason in the data (0 of 232); reasons
-# appear only on ACANs and, as noise, on competitive notices.
 
-WINDOW_Z = -1.0      # how far below its own method's median a window must
-                     # sit. Robust z, so "unusually short FOR THIS METHOD".
-MIN_METHOD_N = 20    # below this a method has no distribution worth
-                     # comparing against, so the window signal abstains
-                     # rather than guessing - same spirit as decision 13's
-                     # insufficient_peers.
+# how far under its method's usual window a deadline must be to be short
+WINDOW_Z = -1.0
+# fewer notices than this for a method: no usual window to compare with
+MIN_METHOD_N = 20
 
 
 def parse_date(s):
+    """A date in any of the feed's formats, or None."""
     s = (s or "").strip()[:10]
     for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y"):
         try:
@@ -71,7 +78,7 @@ def parse_date(s):
 
 
 def load_notices(path=TENDERS):
-    """{reference: row}. One streaming pass, stdlib csv."""
+    """Every notice of the feed: {reference: row}."""
     if not os.path.exists(path):
         raise SystemExit(f"missing {path} - run prepare/profile_tenders.py")
     out = {}
@@ -85,6 +92,7 @@ def load_notices(path=TENDERS):
 
 
 def window_days(row):
+    """Days between publication and closing, or None."""
     a, b = parse_date(row.get(C_PUB)), parse_date(row.get(C_CLOSE))
     if not a or not b:
         return None
@@ -93,13 +101,7 @@ def window_days(row):
 
 
 def method_windows(notices):
-    """Per method: median and MAD of the bidding window.
-
-    This is decision 5 in one function. Selective tendering is shorter than
-    open bidding by design, so the question is never "is 12 days short" but
-    "is 12 days short for THIS method" - otherwise the screener flags a
-    procurement method and calls it a signal.
-    """
+    """Per procurement method: the usual bidding window (median and spread)."""
     by = collections.defaultdict(list)
     for r in notices.values():
         d = window_days(r)
@@ -117,7 +119,7 @@ def method_windows(notices):
 
 
 def has_documents(reference, text_dir=None):
-    """Can M2 read anything at all? A routing fact, not a risk signal."""
+    """How many extracted documents this tender has."""
     text_dir = text_dir or TEXT_DIR
     if not os.path.isdir(text_dir):
         return 0
@@ -131,9 +133,7 @@ def has_documents(reference, text_dir=None):
 
 
 def screen(reference, notices=None, wstats=None, text_dir=None):
-    """Screen ONE tender. Returns its signals and the reason for each. The
-    signals only rank a case (M4); they never decide whether a tender is
-    read (decision 28)."""
+    """The notice's signals for ONE tender, each with its reason."""
     notices = load_notices() if notices is None else notices
     row = notices.get(reference)
     if row is None:
@@ -146,7 +146,6 @@ def screen(reference, notices=None, wstats=None, text_dir=None):
     trade = (row.get(C_TRADE) or "").strip()
     signals = []
 
-    # ---- strong: the buyer has already said competition is limited
     if is_acan(row):
         signals.append({
             "signal": "acan", "weight": "strong",
@@ -160,7 +159,6 @@ def screen(reference, notices=None, wstats=None, text_dir=None):
             "why": "Procurement method itself forgoes open competition.",
             "evidence": method})
 
-    # ---- weak: suggestive only, and never on their own
     d = window_days(row)
     st = wstats.get(method)
     if d is not None and st and st["mad"] > 0:
@@ -215,6 +213,7 @@ def screen(reference, notices=None, wstats=None, text_dir=None):
 
 def screen_all(notices=None, only_unspsc4=None, only_with_docs=False,
                text_dir=TEXT_DIR):
+    """Every tender of a family, screened, strongest signals first."""
     notices = load_notices() if notices is None else notices
     wstats = method_windows(notices)
     out = []
@@ -237,6 +236,7 @@ def screen_all(notices=None, only_unspsc4=None, only_with_docs=False,
 
 
 def main():
+    """The command: one tender, or a whole family."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--tender")
     ap.add_argument("--all", action="store_true")

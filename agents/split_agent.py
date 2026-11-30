@@ -33,25 +33,33 @@ from agents import agent_loop
 from tools import names, paths
 from tools.awards import AWARDS, key, load_records
 
-LIMIT = 25_000          # dollars, goods without competition
+# dollars: goods may be bought without competition up to this
+LIMIT = 25_000
+# contracts this close form one group
 WINDOW_DAYS = 30
-NEAR = 0.95             # 95% of the limit or more: "just under"
-SPECIFIC = 0.10         # a quote in 10% of the pair's other contracts or
-                        # more describes their usual trade, not one need
+# a contract at this share of the limit or more is just under it
+NEAR = 0.95
+# a quote in this share of the pair's other contracts is their usual trade
+SPECIFIC = 0.10
+# model calls per group at most
 MAX_STEPS = 5
+# contracts shown by the history tool
 HISTORY_SHOWN = 15
+# the agent's possible answers
 VERDICTS_ALLOWED = ("split", "separate", "unclear")
+# columns of the stored verdicts
 VERDICT_COLS = ["group", "verdict", "reason", "quote", "decided_by", "date"]
 
 
-# ------------------------------------------------------------- 1. the rule
 def sole_source_goods(r):
+    """A goods contract given without competition?"""
     return (r["cat"].replace("*", "").strip() == "GD"
             and r["method"].lower().startswith("non-competitive"))
 
 
 def find_groups(records, families=None):
-    """The candidate groups (see the top)."""
+    """The candidates: same buyer and supplier, under the limit, within 30
+    days, together over it."""
     pairs = collections.defaultdict(list)
     for r in records:
         if (r["date"] and sole_source_goods(r) and 0 < r["value"] <= LIMIT
@@ -62,8 +70,8 @@ def find_groups(records, families=None):
     groups = []
     for _pair, recs in sorted(pairs.items()):
         recs.sort(key=lambda r: r["date"])
-        while recs:                     # the first contract and the ones
-            start = date.fromisoformat(recs[0]["date"])     # within 30 days
+        while recs:
+            start = date.fromisoformat(recs[0]["date"])
             part = [r for r in recs if (date.fromisoformat(r["date"])
                                         - start).days <= WINDOW_DAYS]
             if len(part) > 1 and sum(r["value"] for r in part) > LIMIT:
@@ -72,13 +80,13 @@ def find_groups(records, families=None):
     return groups
 
 
+# a reference code: letters and digits joined by hyphens
 RE_CODE = re.compile(r"\b(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])"
                      r"[A-Z0-9]+(?:-[A-Z0-9]+)+\b")
 
 
 def codes(text):
-    """Reference codes in a title: letters and digits joined by hyphens
-    ('EP916-240077')."""
+    """Reference codes in a title."""
     return set(RE_CODE.findall(text or ""))
 
 
@@ -100,13 +108,12 @@ def make_group(recs):
 
 
 def rule_verdict(g):
-    """The rules' own answer, used when no model answers: a reference code
-    in two titles, or two contracts on one day -> split."""
+    """The rules' own answer, used when no model answers."""
     return "split" if (g["shared_codes"] or g["same_day"]) else "separate"
 
 
-# ------------------------------------------------------ 2. the agent's tools
 def line(r, desc=True):
+    """One contract as one line of text."""
     out = (f"{r['date']} | ${r['value']:,.0f} | {r['method'][:28]} | "
            f"{r['id']} | {r['title'][:90]}")
     if desc and r["desc"] and key(r["desc"]) != key(r["title"]):
@@ -117,6 +124,7 @@ def line(r, desc=True):
 class Index:
     """The award records, looked up by buyer and supplier, or by contract."""
     def __init__(self, records):
+        """Index the records."""
         self.by_pair = collections.defaultdict(list)
         self.by_id = {}
         for r in records:
@@ -145,7 +153,6 @@ class Index:
             "region", "start", "end") if r[k]) + f"\nvalue: ${r['value']:,.2f}"
 
 
-# ------------------------------------------------------------- 3. the check
 def quote_holds(g, quote, index):
     """None if the quote can back a split, else why not."""
     if len(names.words(quote)) < 2 and not codes(quote):
@@ -165,7 +172,7 @@ def quote_holds(g, quote, index):
     return None
 
 
-# -------------------------------------------------------------- the agent
+# the agent's instructions
 SYSTEM = f"""You help a government auditor in Canada. A goods contract may
 be given to a supplier without competition only if it is ${LIMIT:,} or
 less. Cutting ONE need into several contracts so that each stays under that
@@ -196,6 +203,7 @@ decide   {{"verdict": "split|separate|unclear", "reason": "<one sentence>",
 finish   {{}}                    stop without a verdict
 """
 
+# the last call: decide now, no tools
 FINAL_SYSTEM = SYSTEM.split("Reply with ONE JSON")[0] + """\
 You have finished looking. Decide now from what is shown.
 
@@ -206,6 +214,7 @@ Reply with ONE JSON object and nothing else:
 
 
 def _tools():
+    """The tools as sent to the model."""
     from tools import llm
     t = llm.tool
     return [
@@ -221,6 +230,7 @@ def _tools():
     ]
 
 
+# the agent, as the engine runs it
 SPEC = agent_loop.Spec(
     tag="split_agent", system=SYSTEM, final_system=FINAL_SYSTEM,
     tools=_tools, final_action="decide", final_keys=("verdict",),
@@ -244,9 +254,9 @@ def render_group(g):
 
 
 def judge(g, index, ask=None, use_graph=True):
-    """The agent on one group -> {"verdict" ("" if none), "reason", "quote",
-    "steps", "stop_reason", "engine", "trace", "models"}."""
+    """The agent on one group: its verdict, reason, quote and steps."""
     def decide(state, args):
+        """Tool: the verdict, accepted only if a split quotes specific words."""
         v = str(args.get("verdict", "")).strip().lower()
         quote = str(args.get("quote", ""))[:200]
         if v not in VERDICTS_ALLOWED:
@@ -274,7 +284,6 @@ def judge(g, index, ask=None, use_graph=True):
             h["observation"].startswith("refused:")
             and str(h["args"].get("verdict", "")).lower() == "split"
             for h in state["history"]):
-        # the agent wanted a split it could never back with a quote
         state = {**state, "verdict": "unclear",
                  "reason": "The agent saw a possible split but could not "
                            "quote words specific to these contracts.",
@@ -287,9 +296,9 @@ def judge(g, index, ask=None, use_graph=True):
             "trace": trace, "models": models}
 
 
-# ------------------------------------------------------------- 4. saving
 def by_who(path=None):
-    """{group id: {"agent": row, "auditor": row}} - the newest of each."""
+    """The stored verdicts: the newest of the agent and of the auditor per
+    group."""
     path = path or paths.SPLIT_VERDICTS
     out = collections.defaultdict(dict)
     if os.path.exists(path):
@@ -301,6 +310,7 @@ def by_who(path=None):
 
 
 def save_verdict(row, path=None):
+    """Store one verdict."""
     path = path or paths.SPLIT_VERDICTS
     new = not os.path.exists(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -316,11 +326,8 @@ def route(verdict):
     return "watch" if verdict == "split" else "close"
 
 
-# ------------------------------------------------------------------ a run
 def run(families=None, agent=False, redo=False):
-    """Find the groups; with `agent`, judge those not judged yet (`redo`:
-    all, the auditor's verdicts kept); save the run for the page.
-    Returns (rows, the run's folder)."""
+    """A full run: the groups, the agent on new ones, saved for the page."""
     records = load_records(AWARDS)
     index = Index(records)
     stored = by_who()
@@ -357,7 +364,7 @@ def run(families=None, agent=False, redo=False):
 
 
 def summary(rows):
-    """One line per group: rule, agent, route, total, supplier, buyer."""
+    """One line per group, for the terminal."""
     return "\n".join(
         f"{r['rule']:9s} {r['agent'] or '-':9s} {r['route']:6s}"
         f" ${r['total']:>9,.0f} {r['n']}x {r['days']:>2}d  "
@@ -368,6 +375,7 @@ def summary(rows):
 
 
 def main():
+    """The command."""
     ap = argparse.ArgumentParser(description="split purchases")
     ap.add_argument("--families", default="",
                     help="comma-separated UNSPSC-4 families (default: all)")
@@ -387,7 +395,7 @@ def main():
                   and "split" in (r["agent"] or r["rule"], r["rule"]))
     no_model = sum(1 for r in rows if r["stop"].startswith(
         "model unavailable") and not r["agent"])
-    print(f"\n@@ splits {len(rows)} {waiting} {no_model}")   # for the update
+    print(f"\n@@ splits {len(rows)} {waiting} {no_model}")
     print(f"-> {out_dir}")
     return 0
 

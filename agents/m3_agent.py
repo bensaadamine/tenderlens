@@ -1,75 +1,52 @@
 """
-M3 AGENT - decides which other spellings in the award file are the SAME
-supplier as a tender's winner.
+M3 AGENT - which other spellings in the award file are the SAME company as
+a tender's winner ("AGILENT TECHNOLOGIES" / "AGILENT TECHNOLOGIES CANADA")?
+Different companies also share an address, so the agent looks and decides.
 
-Why an agent: the award file writes one company many ways ("AGILENT
-TECHNOLOGIES" / "AGILENT TECHNOLOGIES CANADA", "OLYMPUS NDT CANADA" /
-"EVIDENT CANADA" after a rebrand), and different companies share one
-address (an office tower, an industrial park). Measured 2026-10-26: of the
-winners in 2510 and 4110, 69 and 128 share a postal code with another name,
-and the right answer differs case by case. Counting variants apart hides a
-recurring winner; merging two companies invents one. So the agent looks,
-and code checks what it may conclude.
+    TOOLS  variants {"name"}  other spellings: same postal code or first word
+           decide   {"same", "different", "reason"}, finish
 
-    GOAL   for each candidate spelling: same company as the winner, or not
-    TOOLS  variants  {"name"}  other spellings near a name: same postal code,
-                               or same first word; with city, codes, awards
-           awards    {"name"}  what a name won: date, buyer, category, title
-           decide    {"same": [...], "different": [...], "reason": "..."}
-           finish    {}
-    LOOP   decide -> act -> ... until every candidate is decided, the model
-           finishes, or MAX_STEPS is reached; the last call has no tools.
-
-What stays in CODE, never left to the model:
-  * only names the tools have shown can be decided;
-  * "same" needs a shared postal code with the winner or one of its accepted
-    spellings, or the two names equal once generic words are dropped
-    ("CANADA", "GROUP"...). A joint venture is never the same as a partner.
-  * the counts (shares, buyers) are computed by m3_investigator from the
-    decisions; the model never produces a number.
-  * every decision is stored in knowledge/supplier_spellings.csv with its
-    reason; a row the auditor writes (decided_by = auditor) wins, and a
-    pair already decided is never asked again.
-
-    from agents.m3_agent import aliases_for
-    out = aliases_for("AGILENT TECHNOLOGIES", graph)   # -> {"same": [...]}
+Kept in code: only names the tools showed can be decided; "same" needs a
+postal code shared with the winner, or the same name once generic words are
+dropped; a joint venture is never one of its partners. Every decision is
+stored (knowledge/supplier_spellings.csv) and never asked again; the
+auditor's row wins.
 """
 
 
 import csv
 import io
-import json
 import os
 import re
 import time
-from typing import TypedDict
 
 from agents import agent_loop
 from tools import paths
 
+# where every spelling decision is stored
 ALIASES = paths.SUPPLIER_SPELLINGS
+# its columns
 ALIAS_COLS = ["winner", "name", "verdict", "reason", "decided_by", "date"]
+# model calls per winner at most
 MAX_STEPS = 6
-MAX_CANDIDATES = 12      # spellings offered per winner (closest first)
-AWARDS_SHOWN = 6
+# spellings offered per winner, closest first
+MAX_CANDIDATES = 12
 
-# Dropped before comparing two names: they say where or what kind of
-# company, not which one.
+# words dropped before comparing names: they say where or what kind, not which
+# company
 GENERIC = {"CANADA", "CANADIAN", "GROUP", "THE", "LE", "LA", "LES", "DE",
            "DU", "DES", "ET", "AND", "OF", "LLP", "LP", "INTERNATIONAL",
            "DIVISION", "DIV", "HOLDINGS"}
+# a joint venture: never the same company as one of its partners
 RE_JV = re.compile(r"\b(JOINT VENTURE|J V|JV|S E N C|SENC|COENTREPRISE)\b")
 
 
 def core(name):
-    """A name without its generic words: 'AGILENT TECHNOLOGIES CANADA' ->
-    'AGILENT TECHNOLOGIES'."""
+    """A name without its generic words."""
     return " ".join(w for w in name.split() if w not in GENERIC)
 
 
-# What describe() adds after a name: " - Ottawa (K2E7L6); 6 award(s)".
-# Measured 2026-11-01: the model copied whole description lines into
-# "decide" and every one was refused, 6 steps running.
+# what describe() adds after a name, removed when the model copies it
 RE_DESCRIPTION = re.compile(
     r"\s+-\s+[^()]*\([^()]*\)(?:;\s*\d+\s+AWARD\(S\))?\s*$", re.I)
 
@@ -80,15 +57,16 @@ def clean_name(text):
 
 
 def first_word(name):
+    """The name's first meaningful word."""
     words = [w for w in core(name).split() if len(w) >= 4 and not w.isdigit()]
     return words[0] if words else ""
 
 
-# ------------------------------------------------------- the award file
 class AwardIndex:
-    """Read-only views of the award graph (tools/awards.py)."""
+    """The award file, looked up by name, postal code and first word."""
 
     def __init__(self, graph):
+        """Index the suppliers by their first word."""
         self.g = graph
         self._by_first = {}
         for sup in graph["by_sup"]:
@@ -97,9 +75,11 @@ class AwardIndex:
                 self._by_first.setdefault(w, set()).add(sup)
 
     def codes(self, name):
+        """A supplier's postal codes."""
         return set(self.g["postal"].get(name, ()))
 
     def describe(self, name):
+        """A name with its city, postal codes and number of awards."""
         g = self.g
         cities = ", ".join(c for c, _ in g["city"].get(name, {}).most_common(2))
         codes = ", ".join(sorted(self.codes(name))) or "no postal code"
@@ -116,34 +96,13 @@ class AwardIndex:
             out |= self._by_first.get(w, set())
         out.discard(name)
         shared = self.codes(name)
-        # closest first: shared code and shared first word, then either
         return sorted(out, key=lambda n: (not (self.codes(n) & shared),
                                           first_word(n) != w, n)
                       )[:MAX_CANDIDATES]
 
-    def awards(self, name):
-        recs = sorted(self.g["by_sup"].get(name, []),
-                      key=lambda r: r["date"], reverse=True)
-        if not recs:
-            return f"no award to '{name}'"
-        lines = [f"{r['date'] or '?'} | {r['buyer_name'][:50]} | "
-                 f"cat {r['group'] or '?'} | {r['title'][:70]}"
-                 for r in recs[:AWARDS_SHOWN]]
-        more = len(recs) - AWARDS_SHOWN
-        return "\n".join(lines) + (f"\n... {more} more" if more > 0 else "")
-
-
-# A merge must share a postal code with the WINNER ITSELF (or have the same
-# name once generic words are dropped). Sharing one with an accepted
-# spelling is not enough: merges would chain - A shares a code with B, B with
-# C, and C becomes A without sharing anything with it.
-# A decision applies to the whole group of spellings judged the same
-# company, so a spelling merged into FISHER SCIENTIFIC is not asked again
-# from scratch the day it wins a tender itself (aliases_for).
-
 
 def allowed_same(index, winner, name, accepted):
-    """Code's rule for "same". Returns None if allowed, else why not."""
+    """Code's rule for 'same company': None if allowed, else why not."""
     if RE_JV.search(name) and not RE_JV.search(winner):
         return "a joint venture is not the same company as a partner"
     if core(name) == core(winner):
@@ -155,8 +114,7 @@ def allowed_same(index, winner, name, accepted):
 
 
 def group_of(winner, stored):
-    """Every spelling judged the same company as `winner`, through any
-    stored "same" decision (whichever spelling was the winner then)."""
+    """Every spelling already judged the same company as the winner."""
     links = {}
     for (w, n), r in stored.items():
         if r["verdict"] == "same":
@@ -171,9 +129,8 @@ def group_of(winner, stored):
     return group
 
 
-# ----------------------------------------------------------- stored answers
 def load_aliases(path=None):
-    """{(winner, name): row}; an auditor's row beats the agent's."""
+    """The stored decisions, {(winner, name): row}; the auditor's row wins."""
     path = path or ALIASES
     out = {}
     if not os.path.exists(path):
@@ -189,6 +146,7 @@ def load_aliases(path=None):
 
 
 def save_aliases(rows, path=None):
+    """Add decisions to the stored ones."""
     path = path or ALIASES
     new = not os.path.exists(path)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -200,7 +158,7 @@ def save_aliases(rows, path=None):
             w.writerow(r)
 
 
-# ------------------------------------------------------------------ prompt
+# the agent's instructions
 SYSTEM = """You check Canadian government award notices. The same supplier
 is often written several ways, and different companies often share an
 address. For the WINNER below, decide for each candidate spelling whether it
@@ -219,12 +177,12 @@ Reply with ONE JSON object and nothing else:
 
 Tools:
 variants  {"name": "..."}   other spellings near this name
-awards    {"name": "..."}   what this name won (date | buyer | category | title)
 decide    {"same": ["..."], "different": ["..."], "reason": "<one sentence>"}
           names exactly as shown; obvious ones in your first reply
 finish    {}                stop; undecided names stay apart
 """
 
+# the last call: decide now, no tools
 FINAL_SYSTEM = SYSTEM.split("Reply with ONE JSON")[0] + """\
 You have finished looking. Decide now from what is shown.
 
@@ -234,15 +192,13 @@ Reply with ONE JSON object and nothing else:
 
 
 def _tools():
-    """Native tool schemas (llm.tool); same tools as the prompt."""
+    """The tools as sent to the model."""
     from tools import llm
     t = llm.tool
     names = {"type": "array", "items": {"type": "string"}}
     return [
         t("variants", "Other spellings near a name: same postal code, or "
                       "the same first word.",
-          {"name": {"type": "string"}}, ["name"]),
-        t("awards", "What a name won: date, buyer, category, title.",
           {"name": {"type": "string"}}, ["name"]),
         t("decide", "Same company as the winner or not, names exactly as "
                     "shown, with a one-sentence reason.",
@@ -252,19 +208,8 @@ def _tools():
     ]
 
 
-class AgentState(TypedDict):
-    winner: str
-    open_names: list
-    same: list
-    different: list
-    reasons: dict
-    history: list
-    steps: int
-    done: bool
-    stop_reason: str
-
-
 def render(state, index):
+    """The prompt: the winner, the names left, what was decided and done."""
     left = MAX_STEPS - state["steps"]
     out = [f"WINNER: {index.describe(state['winner'])}",
            f"Steps left: {left}.", "", "Candidates not decided yet:"]
@@ -273,20 +218,14 @@ def render(state, index):
         out += ["", "Decided same: " + "; ".join(state["same"])]
     if state["different"]:
         out += ["Decided different: " + "; ".join(state["different"])]
-    if state["history"]:
-        out += ["", "What you did so far:"]
-        for h in state["history"]:
-            out.append(f"- step {h['step']}: {h['action']} "
-                       f"{json.dumps(h['args'], ensure_ascii=False)[:160]}")
-            out.append("  -> " + h["observation"][:1200]
-                       .replace("\n", "\n     "))
+    out += agent_loop.history_text(state, "What you did so far:", 160, 1200)
     return "\n".join(out)
 
 
 def tools_for(index, winner, shown, accepted):
-    """What each tool does. `shown` = names the tools have shown;
-    `accepted` = spellings already stored as the same company."""
+    """What each tool does, for one winner."""
     def variants(state, args):
+        """Tool: other spellings near a name."""
         name = clean_name(args.get("name"))
         found = index.variants(name)
         shown.update(found)
@@ -294,6 +233,8 @@ def tools_for(index, winner, shown, accepted):
             f"no other spelling near '{name}'"
 
     def decide(state, args):
+        """Tool: keep the model's same/different decisions that pass the
+        checks."""
         same, different = list(state["same"]), list(state["different"])
         open_names, reasons = list(state["open_names"]), dict(state["reasons"])
         notes = []
@@ -326,30 +267,21 @@ def tools_for(index, winner, shown, accepted):
                 {"same": same, "different": different,
                  "open_names": open_names, "reasons": reasons})
 
-    return {"variants": variants,
-            "awards": lambda s, a: index.awards(clean_name(a.get("name"))),
-            "decide": decide}
+    return {"variants": variants, "decide": decide}
 
 
+# the agent, as the engine runs it
 SPEC = agent_loop.Spec(
     tag="m3_agent", system=SYSTEM, final_system=FINAL_SYSTEM, tools=_tools,
     final_action="decide", final_keys=("same", "different"),
     max_steps=MAX_STEPS, all_done="every candidate decided")
 
 
-# ------------------------------------------------------------------- entry
 def aliases_for(winner, graph, ask=None, use_graph=True, path=None,
                 store=True, only=None):
-    """Spellings of `winner` (a normalised name) that are the same company.
-
-    only: a test on a candidate name; the others are not offered (the
-    caller keeps to spellings that would change its counts - tokens).
-
-    Returns {"same": [...], "different": [...], "asked": [...],
-             "steps", "stop_reason", "engine", "trace"}.
-    Stored decisions are reused; only undecided candidates reach the model.
-    """
-    if "_m3_index" not in graph:          # built once per run
+    """Spellings of a winner that are the same company: stored ones, then the
+    agent."""
+    if "_m3_index" not in graph:
         graph["_m3_index"] = AwardIndex(graph)
     index = graph["_m3_index"]
     stored = load_aliases(path)
@@ -375,14 +307,13 @@ def aliases_for(winner, graph, ask=None, use_graph=True, path=None,
     if not todo:
         return out
 
-    state = AgentState(winner=winner, open_names=todo, same=[],
-                       different=[], reasons={}, history=[], steps=0,
-                       done=False, stop_reason="")
+    state = {"winner": winner, "open_names": todo, "same": [],
+             "different": [], "reasons": {}}
     state, engine, steps, models = agent_loop.run_agent(
         SPEC, state, lambda s: render(s, index),
         tools_for(index, winner, set(cands), same),
         is_open=lambda s: bool(s["open_names"]), ask=ask,
-        use_graph=use_graph, state_type=AgentState)
+        use_graph=use_graph)
 
     today = time.strftime("%Y-%m-%d")
     rows = [{"winner": winner, "name": n, "verdict": v,

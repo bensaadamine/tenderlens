@@ -1,30 +1,16 @@
 """
-M2 SPEC AUDITOR - the agent.
-
-Reads the specification of ONE tender: is a brand required without
-"or equivalent"? The rules (tools/brands.py) find the names and settle the
-clear ones; the M2 agent (agents/m2_agent.py) letters the rest.
+M2 SPEC AUDITOR - is a brand required without "or equivalent" in ONE
+tender? The rules (tools/brands.py) find the names and settle the clear
+ones; the M2 agent (agents/m2_agent.py) letters the rest. Each finding
+leaves with its quoted line, checked against the document.
 
     from agents.m2_spec_auditor import audit
     audit("cb-258-72766150", online=True, agent=True)
-
-Every step it takes is written to `trace`, with the reason, so the auditor
-can see what the agent did and why - not only what it concluded.
-
-------------------------------------------------------------- the decisions
-
-Rules, then the M2 agent. The rules find brand names and clear
-the obvious cases; with `online` they check unknown names on Wikidata (free,
-cached; reachable only from the Windows machine). What they leave open -
-UNRESOLVED names, and their findings - goes to the M2 agent (`agent`),
-which letters each one a-f with a verified quote. Without the agent an
-unresolved name stays unresolved: neither a finding nor a clearance.
 """
 
 
 import argparse
 import json
-import sys
 
 from agents.evidence import Evidence, Finding
 from tools import names
@@ -33,36 +19,26 @@ from tools import brands
 from tools import documents
 
 
+# rule clearances the agent checks again (makes recognised by shape)
 AGENT_RECHECK = {"OK_MAKE_LIST"}
 
 
 class AgentUnavailable(RuntimeError):
-    """--agent was asked for, but no model could answer."""
+    """The agent was asked for, but no model could answer."""
 
-try:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
-    pass
 
 def _llm_available():
+    """Can a model answer (a key is set, or an offline replay)?"""
     try:
         from tools import llm
-        return bool(llm.available()) or llm.offline()   # offline: the cache answers
+        return bool(llm.available()) or llm.offline()
     except Exception:
         return False
 
 
 def audit(reference, online=False, agent=False, title="", on_outage="stop"):
-    """Audit ONE tender's specification.
-
-    online: check names the brand cache does not know on Wikidata (free,
-    cached). agent: let the M2 agent letter the names the rules found or
-    could not settle (agents/m2_agent.py). title: the notice's title,
-    shown to the agent as what the tender buys. on_outage: "stop" raises
-    AgentUnavailable when no model answers, "keep" keeps the rules' result.
-    Returns a dict with `readable`, `level1`, `findings`
-    (normalised, each with a source) and `trace`.
-    """
+    """Audit one tender's specification: its brand findings, with their
+    sources."""
     trace = []
     docs = documents.tender_documents(reference)
     if not docs:
@@ -76,16 +52,8 @@ def audit(reference, online=False, agent=False, title="", on_outage="stop"):
 
 def run_level1(reference, online=False, agent=False, trace=None, title="",
                on_outage="stop", agent_only=None):
-    """Level 1 for one tender: the rules (brand names checked against the
-    Wikidata cache, or Wikidata itself when `online`), then, with `agent`,
-    the M2 agent on what the rules found or could not settle. Returns
-    brands.py's full result (findings, ok, unresolved), plus "agent" when
-    it ran."""
+    """The rules on one tender, then the agent on what they left open."""
     trace = [] if trace is None else trace
-    # Online, every name is looked up again: fresh cache entries cost
-    # nothing, and entries written under an older rule are re-checked
-    # (measured 2026-10-17: two stale "is a brand" entries, "Dec" and
-    # "Refer", raised watch cases).
     l1 = brands.brands_without_equivalent(reference, offline=not online)
     trace.append(f"level 1 ({'online' if online else 'offline'}): "
                  f"{len(l1.get('findings', []))} finding(s), "
@@ -107,10 +75,10 @@ def run_level1(reference, online=False, agent=False, trace=None, title="",
 
 def _agent_pass(reference, l1, online, trace, title="", on_outage="stop",
                 agent_only=None):
-    """Let the M2 agent letter what the rules found or could not settle."""
+    """Let the M2 agent letter what the rules found or left open."""
     recheck = [o for o in l1.get("ok", []) if o.get("status") in AGENT_RECHECK]
     rows = l1.get("findings", []) + l1.get("unresolved", []) + recheck
-    held = []                       # left to the rules (agent_only)
+    held = []
     if agent_only is not None:
         held = [r for r in rows if not agent_only(reference, r["brand"])]
         rows = [r for r in rows if r not in held]
@@ -125,8 +93,6 @@ def _agent_pass(reference, l1, online, trace, title="", on_outage="stop",
     if on_outage == "stop" and out["stop_reason"].startswith("model"):
         raise AgentUnavailable(f"{reference}: {out['stop_reason']}")
     if out["steps"] == 0 and out["stop_reason"].startswith("model"):
-        # The model never answered: keep the rules' result rather than
-        # silently turning their findings into "unresolved".
         trace.append(f"agent could not start ({out['stop_reason']}) - "
                      f"rules' result kept")
         return l1
@@ -158,7 +124,7 @@ def _agent_pass(reference, l1, online, trace, title="", on_outage="stop",
                  f"{len(rows) - len(findings) - len(unresolved)} cleared, "
                  f"{len(unresolved)} unresolved")
     trace.extend("  agent " + t for t in out["trace"])
-    for r in held:                  # as the rules left them
+    for r in held:
         (findings if r in l1.get("findings", []) else
          ok if r in recheck else unresolved).append(r)
     return dict(l1, findings=findings, ok=ok, unresolved=unresolved,
@@ -167,26 +133,15 @@ def _agent_pass(reference, l1, online, trace, title="", on_outage="stop",
 
 
 def _models(out):
-    """Which model answered the agent, for the trace: "groq/openai/gpt-oss-
-    120b x5" - two models in one result means a mixed (or replayed) run."""
+    """Which model answered the agent, for the trace."""
     m = out.get("models") or {}
     return ", ".join(f"{k} x{v}" for k, v in sorted(m.items())) or \
         "no model call"
 
 
-# One brand written several ways in a tender is one finding: a spelling
-# joins a SHORTER finding whose words it begins with - "FormLabs Form" and
-# "FormLabs From" join "Formlabs". Counted apart, they made two brands and an
-# alert (Formlabs, demo 2026-11-08). "General Electric" and "General Motors"
-# stay two findings: neither begins with the other. A merged spelling keeps
-# its own place and words in the finding's evidence.
-
-
 def merge_spellings(findings):
-    """Level-1 findings -> one per brand (see above). The kept row is the
-    shortest spelling; the others go in also_written, and their locations
-    and words first in its list of other locations."""
-    hosts = []                         # (words, row), shortest names first
+    """One finding per brand: a spelling joins a shorter one it begins with."""
+    hosts = []
     for f in sorted(findings, key=lambda f: len(names.words(f["brand"]))):
         w = names.words(f["brand"])
         host = next((h for hw, h in hosts if names.begins_with(f["brand"],
@@ -208,8 +163,7 @@ def merge_spellings(findings):
 
 
 def names_checked(l1):
-    """Every brand name the tender raised and who settled it, for the case
-    page: [{"name", "result", "status", "decided_by"}]."""
+    """Every brand name the tender raised, and who settled it."""
     out = []
     for key, result in (("findings", "finding"), ("unresolved", "open"),
                         ("ok", "cleared"), ("dropped", "dropped")):
@@ -225,8 +179,7 @@ def names_checked(l1):
 
 
 def _check_sources(findings, docs, trace):
-    """Mark each finding's source checked or not (M4 scores only checked
-    ones)."""
+    """Mark each finding's quote as found in the document, or not."""
     bad = 0
     for f in findings:
         s = f["source"]
@@ -242,7 +195,7 @@ def _check_sources(findings, docs, trace):
 
 
 def _finish(reference, l1, trace, docs=None):
-    """Every finding normalised with its source."""
+    """Every finding with its source, ready for M4."""
     findings = []
     l1 = dict(l1, findings=merge_spellings(l1.get("findings", [])))
 
@@ -261,7 +214,6 @@ def _finish(reference, l1, trace, docs=None):
             decided_by=f.get("decided_by", ""),
             detail=f.get("llm_reason") or "",
             source=src,
-            # where it is, and whether the agent lettered it
             line_no=f.get("line_no"), agent_letter=f.get("agent_letter"),
         ).to_dict())
 
@@ -280,12 +232,7 @@ def _finish(reference, l1, trace, docs=None):
 
 
 def _l1_source(f):
-    """The document location of a level-1 finding.
-
-    Field names are brands.py's own (brands_without_equivalent builds the
-    row): `document`, `page`, `line_no`, `evidence` is the line itself, and
-    `locations` lists every other place the brand appears.
-    """
+    """Where a brand finding is: document, page, line, quote."""
     return Evidence(file=f.get("document"),
                     where=f"page {f.get('page')}, line {f.get('line_no')}",
                     line=f.get("evidence"),
@@ -294,6 +241,7 @@ def _l1_source(f):
 
 
 def _slim_l1(l1):
+    """The counts kept in the case: findings, cleared, unresolved."""
     return {"findings": len(l1.get("findings", [])),
             "ok": len(l1.get("ok", [])),
             "unresolved": len(l1.get("unresolved", [])),
@@ -302,10 +250,7 @@ def _slim_l1(l1):
 
 
 def agent_status(agent, trace):
-    """Did the M2 agent really judge this tender? From its result
-    (level 1's "agent") and M2's trace: "ran", "incomplete: ...", "did not
-    run: ..." (the rules' result was kept), "ran (nothing to check)" or
-    "ran (rules cleared everything)"."""
+    """Did the agent really judge this tender? (for the evaluation)"""
     if agent:
         stop = agent.get("stop_reason", "")
         return "incomplete: " + stop if stop.startswith("model") else "ran"
@@ -320,6 +265,7 @@ def agent_status(agent, trace):
 
 
 def main():
+    """The command: M2 alone on one tender."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--tender", required=True)
     ap.add_argument("--online", action="store_true")

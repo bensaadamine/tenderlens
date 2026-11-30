@@ -1,52 +1,21 @@
 """
-M2 AGENT - classifies the brand-like names the rules found in ONE tender.
+M2 AGENT - letters the brand-like names the rules found in ONE tender.
 
-The rules (tools/brands.py) are good at FINDING names next to a model
-code, and bad at JUDGING them.
+    GOAL   one letter per name, with a quote:
+             a not a brand   b a bidder is speaking   c the buyer's own
+             equipment   d one of several brands   e an equivalent is
+             accepted   f the bidder must SUPPLY this brand, no equivalent
+    SHOWN  first, by code: what the tender buys and every sentence about
+           equipment the buyer already has
+    TOOLS  search, read, equivalents, wikidata, classify, finish
 
-Judging needs context - the paragraph, the Q&A, the general clauses - and
-the right place to look differs from case to case. So this agent gets a goal
-and tools, and decides itself what to read next:
-
-    GOAL   give every candidate the auditor's letter, with a quote:
-             a  not a brand (own acronym, ordinary word, standard, URL, date,
-                payment term, material grade)
-             b  a bidder is speaking (inside "Question N" ... "Answer N")
-             c  the buyer's own equipment - the bidder does not supply it;
-                the purchase must fit, carry, repair, connect to, be
-                controlled by or be based on it
-             d  one of several brands listed as alternatives / compatibility
-             e  the tender accepts an equivalent for it
-             f  the bidder must SUPPLY this brand and no equivalent is
-                accepted
-    SHOWN  before the first step, by code: what the tender buys (its title
-           and documents) and every sentence about equipment the buyer
-           already has .
-    TOOLS  search, read, equivalents, wikidata, classify, finish - called
-           through the provider's native tool calling (llm.tool schemas); a
-           plain JSON reply still works.
-    LOOP   decide -> act -> decide ... until every candidate has a letter,
-           the model says finish, or MAX_STEPS is reached.
-
-Only "f" becomes a finding. What stays in CODE, never left to the model:
-  * every verdict must quote text that is really in the document it names
-    (the nearest occurrence to the line it gives is recorded); an "f" quote
-    must contain the brand. A verdict that fails is refused and the model is
-    told why.
-  * a candidate left without a valid letter is "unresolved": neither a
-    finding nor a clearance.
-
-The loop (decide -> act -> back) is agents/agent_loop.py, shared by the
-three agents.
-
-    from agents.m2_agent import classify_tender
-    out = classify_tender(ref, candidates)        # candidates from the rules
+Only "f" becomes a finding. Kept in code: a verdict's quote must really be
+in the document it names (an "f" quote must contain the brand); a name
+without a valid letter stays unresolved - neither a finding nor a clearance.
 """
 
 
-import json
 import re
-from typing import TypedDict
 
 from tools import brands
 from tools import documents
@@ -55,6 +24,7 @@ from tools import wikidata
 
 from agents import agent_loop
 
+# the auditor's letters: only f becomes a finding
 LETTERS = {
     "a": "not a brand",
     "b": "a bidder is speaking",
@@ -63,27 +33,29 @@ LETTERS = {
     "e": "an equivalent is accepted",
     "f": "brand required, no equivalent",
 }
-MAX_STEPS = 8          # model calls per tender
-READ_RADIUS = 6        # lines either side for the read tool
-SEARCH_HITS = 8        # hits returned by the search tool
-QUOTE_WINDOW = 3       # look for the quote here first, then in the document
-OBS_CHARS = 1500       # longest observation kept in the prompt
-HISTORY_KEPT = MAX_STEPS   # steps shown to the model: all of them (shown
-                           # fewer, it forgot what it read and searched again)
+# model calls per tender at most
+MAX_STEPS = 8
+# lines shown on each side by the read tool
+READ_RADIUS = 6
+# lines shown by the search tool
+SEARCH_HITS = 8
+# lines around the given line where a quote is looked for first
+QUOTE_WINDOW = 3
+# longest tool result kept in the prompt
+OBS_CHARS = 1500
 
 
-# ------------------------------------------------------------ the tender text
 class TenderText:
-    """The tender's documents, line by line, with bidder questions marked."""
+    """The tender's documents, line by line, with bidders' questions marked."""
 
     def __init__(self, reference, text_dir=None):
+        """Read the tender's documents and mark the bidders' questions."""
         self.docs = {}
         self.bidder = {}
         self.pages = {}
         for d in documents.tender_documents(reference, text_dir):
             lines = d["text"].splitlines()
             self.docs[d["document"]] = lines
-            # page of each line, the way brands.py counts it (form feeds)
             page, pages = 1, []
             for raw in d["text"].splitlines(keepends=True):
                 pages.append(page)
@@ -92,13 +64,16 @@ class TenderText:
             self.bidder[d["document"]] = documents.question_mask(lines)
 
     def page_of(self, document, line):
+        """The page a line is on."""
         pages = self.pages.get(document) or []
         return pages[line - 1] if 0 < line <= len(pages) else None
 
     def _tag(self, doc, i):
+        """' [bidder question]' when a bidder wrote this line."""
         return " [bidder question]" if self.bidder[doc][i] else ""
 
     def search(self, text):
+        """Tool: the lines containing a text."""
         needle = (text or "").strip().lower()
         if len(needle) < 2:
             return "error: give at least 2 characters to search"
@@ -115,6 +90,7 @@ class TenderText:
             f"\n... and {more} more" if more > 0 else "")
 
     def read(self, document, line):
+        """Tool: the lines around one line."""
         lines = self.docs.get(document)
         if lines is None:
             return (f"error: no document '{document}'. Documents: "
@@ -129,9 +105,7 @@ class TenderText:
                          for i in range(lo, hi + 1))
 
     def owned(self, limit=8):
-        """Sentences saying the buyer already has, uses or provides
-        something - anywhere in the tender, bidders' questions left out.
-        Each line is shown with the next one: pdfminer cuts sentences."""
+        """The sentences saying the buyer already has or uses something."""
         hits = []
         for doc, lines in self.docs.items():
             skip = -1
@@ -151,6 +125,7 @@ class TenderText:
             f"\n... and {more} more (search 'existing')" if more > 0 else "")
 
     def equivalents(self):
+        """Tool: every sentence accepting an equivalent product."""
         pats = (brands.RE_OR_EQUIV, brands.RE_DOC_CLAUSE,
                 brands.RE_EQUIV_CLAUSE, brands.RE_EQUIV_TO)
         hits = []
@@ -164,9 +139,8 @@ class TenderText:
             f"\n... and {len(hits) - 12} more" if len(hits) > 12 else "")
 
     def quote_found(self, document, line, quote):
-        """Line number where the quote really is, near `line`, else None."""
+        """The line where the quote really is, near the given line, else None."""
         lines = self.docs.get(document)
-        # "first words ... last words": every piece must be there, in order
         parts = [_norm(p) for p in re.split(r"\.\.\.+|\u2026", quote or "")]
         parts = [p for p in parts if p]
         q = parts[0] if parts else ""
@@ -183,16 +157,17 @@ class TenderText:
             idx = [i for i in span if _norm(lines[i])]
             if not _in_order(parts, _norm(" ".join(lines[i] for i in idx))):
                 continue
-            for i in idx:                 # a line holding the whole quote
+            for i in idx:
                 if q in _norm(lines[i]):
                     return i + 1
-            for i in idx:                 # else the first line it covers
+            for i in idx:
                 if _norm(lines[i]) in q:
                     return i + 1
             return idx[0] + 1
         return None
 
 
+# words saying the buyer already has or uses something
 RE_OWNED = re.compile(
     r"\b(?:existing|currently\s+(?:own\w*|use[sd]?|in\s+use|installed|in\s+"
     r"service)|already\s+(?:own\w*|ha[sv]e?|installed|in\s+place)|owned\s+by|"
@@ -202,15 +177,17 @@ RE_OWNED = re.compile(
 
 
 def _squash(s):
+    """Spaces and line breaks reduced to one space."""
     return re.sub(r"\s+", " ", s or "").strip()
 
 
 def _norm(s):
+    """Lower case, letters and digits only, for comparing quotes."""
     return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
 
 
 def _in_order(parts, text):
-    """Every piece found in `text`, each after the one before."""
+    """Is every piece found in the text, each after the one before?"""
     at = 0
     for p in parts:
         at = text.find(p, at)
@@ -220,19 +197,7 @@ def _in_order(parts, text):
     return True
 
 
-# ----------------------------------------------------------------- the state
-class AgentState(TypedDict):
-    reference: str
-    candidates: list        # [{id, name, document, line_no, evidence}]
-    open_ids: list          # candidates still without a letter
-    verdicts: dict          # id -> {letter, quote, document, line}
-    context: str            # what the tender buys + buyer's equipment
-    history: list           # [{step, action, args, observation}]
-    steps: int
-    done: bool
-    stop_reason: str
-
-
+# the agent's instructions (word for word: the saved answers depend on them)
 SYSTEM = """You check public tenders for brand lock-in. Canadian trade
 agreements allow a tender to name a brand only if it also accepts an
 equivalent product. Rules found brand-like names in one tender; give each
@@ -281,11 +246,12 @@ finish       {}                              stop; unlettered ones stay unresolv
 """
 
 
+# tools whose repeated calls are refused
 LOOKUPS = ("search", "read", "equivalents", "wikidata")
 
 
 def render(state):
-    """The prompt for one decision: what is open and what was seen so far."""
+    """The prompt: the candidates left, what is lettered, what was done."""
     by_id = {c["id"]: c for c in state["candidates"]}
     left = MAX_STEPS - state["steps"]
     out = [f"Tender {state['reference']}. Steps left: {left}."]
@@ -296,8 +262,6 @@ def render(state):
         out.append(f"No longer available, you repeated it: {', '.join(gone)}. "
                    f"Use another tool or classify.")
     if left == 1:
-        # Measured 2026-10-22: on Bendix the model spent all 8 steps reading
-        # and never gave a letter. The last step is for deciding.
         out.append("LAST STEP: reply with 'classify' for every candidate "
                    "below, using what you have already read.")
     out += ["", "Candidates without a letter:"]
@@ -309,18 +273,13 @@ def render(state):
             for i, v in state["verdicts"].items()]
     if done:
         out += ["", "Already lettered:"] + done
-    hist = state["history"][-HISTORY_KEPT:]
-    if hist:
-        out += ["", "What you did so far (most recent last):"]
-        for h in hist:
-            out.append(f"- step {h['step']}: {h['action']} "
-                       f"{json.dumps(h['args'], ensure_ascii=False)[:200]}")
-            out.append("  -> " + h["observation"][:OBS_CHARS]
-                       .replace("\n", "\n     "))
+    out += agent_loop.history_text(
+        state, "What you did so far (most recent last):", 200, OBS_CHARS)
     return "\n".join(out)
 
 
 def _tools():
+    """The tools as sent to the model."""
     from tools import llm
     t = llm.tool
     out = [
@@ -351,8 +310,7 @@ def _tools():
     return out
 
 
-# The last call has no tool menu at all. Measured 2026-10-22: with the menu,
-# gpt-oss kept searching even when told the step was its last.
+# the last call: letter now, no tools
 FINAL_SYSTEM = SYSTEM.split("Check before you answer:")[0] + """You have finished investigating. Decide now from the lines already shown.
 Give "f" only if nothing shown accepts an equivalent for it and it is not the
 buyer's equipment.
@@ -365,16 +323,17 @@ Reply with ONE JSON object and nothing else:
 """
 
 
-# ------------------------------------------------------------- its tools
 def tools_for(text, candidates, online=False):
-    """What each tool does, bound to one tender's text."""
+    """What each tool does, for one tender."""
     def wikidata_(state, args):
+        """Tool: is this name a company on Wikidata?"""
         v = wikidata.verify_brand(str(args.get("name") or ""),
                                   offline=not online)
         return {True: "a company on Wikidata", False: "not a company on "
                 "Wikidata", None: "unknown to Wikidata"}[v]
 
     def classify(state, args):
+        """Tool: keep the model's letters that pass the checks."""
         obs, verdicts, open_ids = _classify(
             text, candidates, args.get("verdicts"), dict(state["verdicts"]),
             list(state["open_ids"]), state["steps"])
@@ -389,7 +348,8 @@ def tools_for(text, candidates, online=False):
 
 
 def _classify(text, candidates, items, verdicts, open_ids, step):
-    """Validate the model's verdicts; keep the good ones, explain the rest."""
+    """Check the model's letters: keep the good ones, say why the others are
+    refused."""
     by_id = {c["id"]: c for c in candidates}
     if not isinstance(items, list) or not items:
         return ("error: 'verdicts' must be a non-empty list", verdicts,
@@ -431,14 +391,14 @@ def _classify(text, candidates, items, verdicts, open_ids, step):
 
 
 def context(text, title=""):
-    """What the model sees before its first step: what the tender buys
-    and the buyer's-equipment sentences. Found by code, free."""
+    """What the model is shown first: what the tender buys, what the buyer has."""
     return ("What this tender buys: " + (title or "(title not given)")
             + "\nIts documents: " + ", ".join(list(text.docs)[:6])
             + "\n\nSentences about equipment the buyer already has or uses:\n"
             + text.owned())
 
 
+# the agent, as the engine runs it
 SPEC = agent_loop.Spec(
     tag="m2_agent", system=SYSTEM, final_system=FINAL_SYSTEM, tools=_tools,
     final_action="classify", final_keys=("verdicts",),
@@ -450,28 +410,20 @@ SPEC = agent_loop.Spec(
 
 def classify_tender(reference, candidates, ask=None, online=False,
                     text_dir=None, use_graph=True, title=""):
-    """Letter every candidate of one tender.
-
-    candidates: [{"name", "document", "line_no", "evidence"}] from the rules.
-    title: the notice's title - what the tender buys, shown to the model.
-    ask: (system, user) -> dict; defaults to the Groq model.
-    Returns {"verdicts": [...], "unresolved": [...], "steps", "stop_reason",
-             "models", "trace"} - models: which model answered, how often.
-    """
+    """Letter every candidate of one tender: verdicts, unresolved, steps,
+    trace."""
     cands = [dict(c, id=i + 1) for i, c in enumerate(candidates)]
     if not cands:
         return {"verdicts": [], "unresolved": [], "steps": 0,
                 "stop_reason": "no candidates", "engine": "none",
                 "models": {}, "trace": []}
     text = TenderText(reference, text_dir)
-    state = AgentState(reference=reference, candidates=cands,
-                       open_ids=[c["id"] for c in cands], verdicts={},
-                       context=context(text, title), history=[], steps=0,
-                       done=False, stop_reason="")
+    state = {"reference": reference, "candidates": cands,
+             "open_ids": [c["id"] for c in cands], "verdicts": {},
+             "context": context(text, title)}
     state, engine, trace, models = agent_loop.run_agent(
         SPEC, state, render, tools_for(text, cands, online),
-        is_open=lambda s: bool(s["open_ids"]), ask=ask, use_graph=use_graph,
-        state_type=AgentState)
+        is_open=lambda s: bool(s["open_ids"]), ask=ask, use_graph=use_graph)
     by_id = {c["id"]: c for c in cands}
     verdicts = [dict(by_id[int(i)], **v) for i, v in state["verdicts"].items()]
     for v in verdicts:

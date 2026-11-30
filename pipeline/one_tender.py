@@ -23,7 +23,6 @@ component.
 
 
 import argparse
-import sys
 import time
 
 from agents import m1_screener
@@ -35,10 +34,6 @@ from agents import m4_checks
 from pipeline import settings
 from pipeline.settings import Settings
 
-try:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
-    pass
 
 def load_shared(verbose=True):
     """(notices, method windows, awards)."""

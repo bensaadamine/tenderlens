@@ -1,87 +1,46 @@
 """
-M4 CASE BUILDER.
+M4 CASE BUILDER - fuses what M1, M2 and M3 found about ONE tender into a
+case: every claim with its source, a score, a route (alert / watch / close)
+and the case page text.
 
-Fuses what M1, M2 and M3 found about ONE tender into a case, checks every
-claim has a source, scores it, and decides: alert / watch / close.
+    A claim counts only if its source can be opened and its words were
+    checked; otherwise it is shown, unverified, and scores nothing.
+    Only a brand required without an equivalent can make an ALERT. What the
+    buyer declared (an advance notice, limited tendering) and context
+    (supplier history, no trade agreement) rank a case but never make one.
+    It never says "fraud": a person decides.
 
-    from agents.m4_case_builder import build_case
-    case = build_case(m1_result, m2_result, m3_result)
-
--------------------------------------------------------- what it refuses to do
-
-DECISION 3. It never says fraud. The strongest thing it writes is "the
-competition on this contract does not appear to have been genuine, for these
-reasons, at these locations". A human decides.
-
-VERIFICATION. A claim counts only if it carries a source a human can open:
-a document and the line quoted from it, a notice field, or an award record.
-A claim without one is SHOWN, marked unverified, and scores nothing. This is
-the one check in the system that is not negotiable - an audit queue whose
-claims cannot be checked is a list of accusations.
-
-DECISION 4. M3's findings (a buyer that keeps awarding to the same supplier)
-are context. They add to a case that already has evidence from the
-documents, and add nothing to a case that does not.
-
-WHAT CAN RAISE AN ALERT. Only a verified LEVEL-1 finding - a brand named
-without "or equivalent", which is a concrete departure from CFTA/CETA's
-functional-specification duty, quoted from the tender. Everything else can
-make a case worth WATCHING but not, on its own, an alert: notice signals
-(ACAN, a limited-tendering reason) are things the buyer DECLARED; the
-question they raise is whether the justification holds, which is a review,
-not a hidden finding.
-
-------------------------------------------------------------- the weights
-
-UNCALIBRATED. Calibrating them needs real ground truth (decision 7): the
-labelled names measure the brand finding, but real complaints and
-cancellations - what would prove relevance - are not collected yet.
-They are an ordering, chosen so the logic above holds, and they are in one
-table so that calibrating them later is one edit. Do not quote a score as a
-probability.
+The weights are an ordering, not a probability: there is no ground truth
+yet to fit them.
 """
 
 
+from tools import names as names_
 
-from tools import names
-
+# points per kind of claim: an ordering, not a probability
 WEIGHTS = {
-    # level 1 - legally grounded, quoted from the document
     "brand_without_equivalent": 3,
-    # the brand the spec names is the company that won the contract
     "brand_matches_winner": 3,
-    # M1 - declared by the buyer on the notice
     "acan": 2,
     "limited_tendering_method": 2,
     "short_window": 1,
     "no_trade_agreement": 1,
-    # M3 - context only (decision 4)
     "recurring_supplier": 1,
     "dependent_supplier": 2,
 }
-# Repetition is not corroboration: five lock-in brands in one spec is one
-# buyer's drafting habit, not five independent reasons.
+# brand findings counted at most: five brands in one spec are one habit
 CAPS = {"brand_without_equivalent": 2}
-
-ALERT = 5
-ROUTE_ORDER = {"alert": 0, "watch": 1, "close": 2}   # most serious first
-# What the buyer DECLARES on the notice: an advance award notice, a limited
-# tendering method. User decision 2026-10-19: alone, these rank a
-# case but never put it in the queue - measured on 4110, an ACAN alone sent
-# 194 of 957 tenders (20%) to WATCH, burying any document finding. They
-# still reach WATCH together with anything not declared (a brand, a short
-# window, a recurring supplier ...).
+# points for an alert (from document findings alone), and for a watch
+ALERT, WATCH = 5, 2
+# most serious first
+ROUTE_ORDER = {"alert": 0, "watch": 1, "close": 2}
+# declared by the buyer: ranks a case, never queues it alone
 DECLARED = {"acan", "limited_tendering_method"}
-# "No trade agreement" is context, not a sign: it only means the rule against
-# naming brands does not apply. It ranks a case but never lifts it to WATCH
-# (user decisions 2026-10-19 and 2026-11-24).
+# context: ranks a case, never lifts it to watch
 CONTEXT_ONLY = {"no_trade_agreement"}
-# Brand vs winner: the brand is also checked against
-# the winner's other spellings that M3 accepted as the same company - a
-# winner written "BENDIX CVS" whose award notices also say "BENDIX
-# COMMERCIAL VEHICLE SYSTEMS". Same whole-word test on each name.
-# Wording of the case page: one sentence per reason, each
-# marked declared / found in the documents / context; no internal codes.
+# supplier history: scores only with a document finding
+CONTEXT_KINDS = {"recurring_supplier", "dependent_supplier"}
+# how the case page names each kind of reason
 NATURE = {
     "acan": "Declared by the buyer",
     "limited_tendering_method": "Declared by the buyer",
@@ -124,17 +83,10 @@ def plain_text(c, award=None):
                 + " and does not accept an equivalent product"
                 + (f" (settled by {by})" if by else "") + ".")
     return c.get("claim", "")
-WATCH = 2
-# A claim scores only if its words were CHECKED against its source
-# (source["checked"]), not merely attached: M2 found them in the document
-# text, M1 and M3 copied them by code from the notice field / award record,
-# the M2 agent passed its quote test.
-
-CONTEXT_KINDS = {"recurring_supplier", "dependent_supplier"}
 
 
 def _attached(src):
-    """A source a human can open: an origin AND the words it says."""
+    """Does the claim carry a source a person can open (an origin and words)?"""
     if not src:
         return False
     origin = src.get("file") or src.get("where")
@@ -142,31 +94,12 @@ def _attached(src):
 
 
 def _verified(src):
-    """Attached, and its words checked against what it names."""
+    """Attached, and its words checked against the source."""
     return _attached(src) and bool(src.get("checked"))
 
 
-def _brand_matches(brand, supplier):
-    """Does the brand named in the spec appear in the winner's name?
-
-    EVERY word of the brand, any length, as whole words (decision 48,
-    tools/names.py): "Ford" matches "FORD MOTOR COMPANY OF CANADA" and
-    "Zurich Instruments" matches "ZURICH INSTRUMENTS AG"; "General Electric"
-    does not match "GENERAL MOTORS", nor "GE Healthcare" "SIEMENS
-    HEALTHCARE" - a shared word is not identity, and a brand-winner match
-    adds 3 points (an alert). The cost: a brand written with its product
-    ("Gamry Interface") does not match its maker ("GAMRY INSTRUMENTS"); that
-    error loses an alert, never invents one.
-    """
-    return names.part_of(brand, supplier)
-
-
 def build_case(m1, m2, m3, followups=None):
-    """One tender's case from what M1, M2 and M3 found. followups: what
-    M4 checked again (m4_checks.py); shown on the case page, never scored.
-
-    The steps, each below: collect the claims -> add brand = winner ->
-    check each source -> score -> route -> write the case page."""
+    """One tender's case: claims, score, route and page text."""
     award = (m3 or {}).get("award") or {}
     claims = collect_claims(m1, m2, m3)
     claims += winner_claims(m2, award)
@@ -188,8 +121,6 @@ def build_case(m1, m2, m3, followups=None):
         "narrative": narrative_plain(route, claims, award, m2, followups),
         "followups": list(followups or []),
         "readable": bool((m2 or {}).get("readable")),
-        # what M2 settled for every brand name, and whether its agent ran -
-        # from the M2 result this case was scored on (the evals read it)
         "m2": {"names": (m2 or {}).get("names", []),
                "agent": ((m2 or {}).get("level1") or {}).get("agent")},
         "award": award or None,
@@ -200,9 +131,7 @@ def build_case(m1, m2, m3, followups=None):
 
 
 def collect_claims(m1, m2, m3):
-    """Every claim the three components make, each marked with its
-    component: M1's notice signals (their source is the notice field
-    itself), M2's document findings, M3's award history."""
+    """Every claim of M1, M2 and M3, each marked with its component."""
     claims = []
     for s in (m1 or {}).get("signals", []):
         if s["weight"] == "info":
@@ -224,13 +153,10 @@ def collect_claims(m1, m2, m3):
 
 
 def winner_claims(m2, award):
-    """M4's own check: is a brand the specification requires the company
-    that won - under its name, another spelling M3 accepted, or as one of
-    several winners? One claim per matching, verified brand finding."""
+    """M4's own check: is a required brand the company that won?"""
     winner = award.get("supplier")
     if not winner:
         return []
-    # (name, how it is tied to the contract); the winner first
     others = [w for w in (award.get("winners") or []) if w != winner]
     names = [(winner, "")]
     names += [(n, f" (also written {n} in the award notices)")
@@ -240,7 +166,7 @@ def winner_claims(m2, award):
     out = []
     for f in (m2 or {}).get("findings", []):
         hit = next((h for h in names
-                    if _brand_matches(f.get("brand"), h[0])), None)
+                    if names_.part_of(f.get("brand"), h[0])), None)
         if f.get("kind") == "brand_without_equivalent" and hit and \
                 _verified(f.get("source")):
             out.append({
@@ -261,10 +187,7 @@ def winner_claims(m2, award):
 
 
 def score_claims(claims):
-    """Points for each claim (written on it: points, not_scored_because),
-    and the case's total. A claim scores nothing when its source was not
-    checked, when it is context with no document finding to attach to, or
-    past its cap (repetition is not corroboration)."""
+    """Points for each claim, and the case's total."""
     has_doc_evidence = any(c["verified"] and c.get("agent") in ("M2", "M4")
                            for c in claims)
     used = {"brand_without_equivalent": 0}
@@ -292,24 +215,17 @@ def score_claims(claims):
 
 
 def decide_route(claims, score):
-    """alert / watch / close (decision 27)."""
+    """Alert, watch or close."""
     can_alert = any(c["verified"] and c["kind"] in
                     ("brand_without_equivalent", "brand_matches_winner")
                     for c in claims)
     has_other = any(c.get("points") and c["kind"] not in DECLARED
                     and c["kind"] not in CONTEXT_ONLY
                     for c in claims)
-    # An alert needs ALERT points from document findings alone (two brands,
-    # or a brand that is the winner): notice signals are what the buyer
-    # declared - they rank a case, never make it an alert. Counted together,
-    # one brand + an ACAN + no trade agreement reached ALERT (2026-10-19,
-    # the buyer's own two vans being repaired).
     doc_score = sum(c.get("points") or 0 for c in claims
                     if c.get("agent") in ("M2", "M4"))
     if doc_score >= ALERT and can_alert:
         return "alert"
-    # Context ("no trade agreement") ranks a case but never lifts it to
-    # WATCH: 10 furniture call-ups reached it as a short window + context.
     bar = score - sum(c.get("points") or 0 for c in claims
                       if c["kind"] in CONTEXT_ONLY)
     if bar >= WATCH and has_other:
@@ -317,17 +233,15 @@ def decide_route(claims, score):
     return "close"
 
 
-# Case page, "Brand names checked": every name the documents raised and who
-# settled it - a rule, Wikidata, or the M2 agent (decided_by).
+# brand names listed on the case page
 NAMES_SHOWN = 8
+# how each brand name's outcome is written
 NAME_RESULT = {"finding": "kept as a finding", "cleared": "cleared",
                "open": "not settled"}
 
 
 def narrative_plain(route, claims, award, m2, followups=None):
-    """The case page text: why it is listed, what we could not check, the
-    brand names checked, the supplier's history. Built only from scored,
-    verified claims."""
+    """The case page text."""
     for c in claims:
         c["plain"] = plain_text(c, award)
         c["nature"] = NATURE.get(c["kind"], "Context")
@@ -354,6 +268,7 @@ def narrative_plain(route, claims, award, m2, followups=None):
 
 
 def _headline(route, scored):
+    """The case page's first sentence, by route."""
     if route == "alert":
         return ("The competition on this contract does not appear to have "
                 "been genuine.")
@@ -403,7 +318,7 @@ def _names_checked(m2):
 
 
 def _supplier_line(award, claims):
-    """Who won, the buyer's other suppliers in the category, spellings."""
+    """Who won, and the buyer's other suppliers in the category."""
     tot, mine = award.get("buyer_awards_in_group"), \
         award.get("to_this_supplier")
     sup = award["supplier"].rstrip(". ")

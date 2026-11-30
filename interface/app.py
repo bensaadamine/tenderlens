@@ -834,7 +834,7 @@ AGENTS = [
      "doc": "docs/agents/M2_spec_auditor.md", "rule": "no-brand"},
     {"name": "Supplier identity", "code": "M3", "reads": "the award file",
      "decides": "Are these spellings of the winner one company?",
-     "tools": "variants, awards, decide, finish",
+     "tools": "variants, decide, finish",
      "code_keeps": "\u201cSame\u201d needs a postal code shared with the "
                    "winner itself (no chains); a joint venture is never one "
                    "of its partners; the counts are computed in code.",

@@ -46,10 +46,6 @@ from tools import paths
 
 csv.field_size_limit(10_000_000)
 
-try:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
-    pass
 
 C = {
     "ref": "referenceNumber-numeroReference",

@@ -1,26 +1,16 @@
 """
-THE AGENT ENGINE - what the three agents (M2, M3, split purchases) share.
+THE AGENT ENGINE - shared by the three agents (M2, M3, split purchases).
 
-An agent is described by a Spec: its instructions, its tools, the action
-that ends it, and a few words of its own. The engine runs it:
-
-    decide  asks the model for ONE action: a tool and its arguments. At the
-            last step, an agent that still has work gets one more call with
-            no tools, asking only for its final answer.
-    act     runs the tool the agent chose, and stops when the tool says so
-            (a verdict, "finish"), when nothing is left open, or when the
-            step budget is used.
-
-    decide -> act -> decide -> ... -> done
+An agent is a Spec: its instructions, its tools, the tool that gives its
+answer. The engine runs it: decide (the model picks ONE tool) -> act (the
+tool runs; code checks the result) -> decide ... until the answer, "finish",
+nothing left open, or the step budget. At the last step an agent with work
+left gets one more call, with no tools, for its answer.
 
 Kept in code for every agent: a reply that is not JSON costs one step; no
-model answering stops the agent ("model unavailable: ..."); an unknown tool
-is explained back to the model. For the tools listed in Spec.lookups, a call
-repeated with the same arguments is answered "already done" once, and a
-second repeat takes that tool out of the agent's menu.
-
-The loop is a LangGraph graph. Without langgraph installed, the same two
-steps run in a plain while-loop - same result (the tests compare both).
+model stops the agent ("model unavailable: ..."); a repeated look-up is
+answered "already done" once, then that tool is taken away (Spec.lookups).
+The loop is a LangGraph graph; without langgraph, the same plain loop.
 """
 
 import collections
@@ -30,6 +20,7 @@ import json
 from dataclasses import dataclass
 from typing import TypedDict
 
+# LangGraph runs the loop when installed; otherwise the plain loop does.
 try:
     from langgraph.graph import END, StateGraph
 except ImportError:
@@ -38,33 +29,40 @@ except ImportError:
 
 @dataclass(frozen=True)
 class Spec:
-    tag: str                  # the agent's name in the token log
-    system: str               # its instructions
-    final_system: str         # the last call: decide now, no tools
-    tools: object             # () -> tool schemas (llm.tool), in menu order
-    final_action: str         # the tool that gives the agent's answer
-    final_keys: tuple         # a reply holding these keys IS that answer
+    """One agent: its instructions, its tools, the tool that gives its answer."""
+    # the agent's name in the token log
+    tag: str
+    # its instructions
+    system: str
+    # the last call: decide now, no tools
+    final_system: str
+    # () -> the tools sent to the model, in menu order
+    tools: object
+    # the tool that gives the agent's answer
+    final_action: str
+    # a reply holding these keys is that answer
+    final_keys: tuple
+    # model calls at most
     max_steps: int
+    # longest answer the model may write
     max_tokens: int = 2000
-    keep_final: tuple = ()    # keep only these keys of a final reply
-    lookups: tuple = ()       # tools whose repeats are refused
-    all_done: str = ""        # stop reason when nothing is left open
+    # keep only these keys of a final reply (empty: all)
+    keep_final: tuple = ()
+    # tools whose repeated calls are refused
+    lookups: tuple = ()
+    # stop reason when nothing is left open
+    all_done: str = ""
+    # what the model is told when its reply is not JSON
     no_json: str = "error: reply with one JSON object with an 'action'"
-    trace_widths: tuple = (120, 400)   # arguments, result, in the trace
+    # characters of arguments and result kept in the trace
+    trace_widths: tuple = (120, 400)
 
 
 def run_agent(spec, state, render, tools, is_open=None, ask=None,
               use_graph=True, state_type=None):
-    """Run one agent to the end.
-
-    state: its starting fields; the engine adds history, steps, done and
-    stop_reason. render(state) -> the prompt. tools: {name: f(state,
-    args)} returning an observation, or (observation, state updates), or
-    (observation, updates, stop reason). is_open(state): work left (None:
-    always). ask: (system, user) -> dict; default: the Groq model.
-    Returns (final state, "langgraph" | "loop", trace lines, models)."""
+    """Run one agent to the end: (final state, engine, trace lines, models
+    used)."""
     state = dict(state, history=[], steps=0, done=False, stop_reason="")
-    # LangGraph needs the state's fields declared: made from the state itself
     state_type = state_type or TypedDict(
         "AgentState", {k: type(v) for k, v in state.items()})
     models = collections.Counter()
@@ -84,13 +82,13 @@ def run_agent(spec, state, render, tools, is_open=None, ask=None,
 
 
 def default_asker(spec, models):
-    """The Groq model, with native tools on every call but the last (and
-    without the tools taken away)."""
+    """The Groq model, with the agent's tools on every call but the last."""
     from tools import llm
     call = llm.json_asker(models, strong=True, max_tokens=spec.max_tokens,
                           tag=spec.tag)
 
     def ask(system, user, drop=()):
+        """One model call, without the tools taken away."""
         tools = None if system == spec.final_system else [
             t for t in spec.tools() if t["name"] not in drop]
         return call(system, user, tools=tools)
@@ -113,10 +111,8 @@ def history_text(state, title="What you did so far:", arg_width=160,
 
 
 def blocked(history, lookups, repeats_allowed=1):
-    """Tools taken away: a look-up repeated with the same arguments more
-    than `repeats_allowed` times. Measured 2026-11-29 (Axis camera, 2510):
-    the M2 agent asked for the same line 5 times; told "already done", it
-    went on."""
+    """Tools taken away: a look-up the model repeated twice with the same
+    arguments."""
     seen = collections.Counter(
         (h["action"], json.dumps(h["args"], sort_keys=True))
         for h in history if h["action"] in lookups)
@@ -125,7 +121,9 @@ def blocked(history, lookups, repeats_allowed=1):
 
 
 def _decide(spec, render, ask, is_open):
+    """The decide step: ask the model for one action."""
     def reply(state, final=False):
+        """One model reply -> (action, args, thought)."""
         gone = blocked(state["history"], spec.lookups)
         call = (functools.partial(ask, drop=gone)
                 if gone and "drop" in inspect.signature(ask).parameters
@@ -135,18 +133,18 @@ def _decide(spec, render, ask, is_open):
         if "action" not in r and any(k in r for k in spec.final_keys):
             args = ({k: r[k] for k in spec.keep_final if k in r}
                     if spec.keep_final else r)
-            return spec.final_action, args, ""      # the final answer
+            return spec.final_action, args, ""
         return parse_action(r)
 
     def decide(state):
+        """Ask for the next action; at the last step, one more call for the
+        answer."""
         try:
             action, args, thought = reply(state)
             if (state["steps"] + 1 >= spec.max_steps
                     and action != spec.final_action and is_open(state)):
-                # Measured 2026-10-22: told "last step", the model searched
-                # again. One more call, asking only for the answer.
                 action, args, thought = reply(state, final=True)
-        except Exception as e:        # no provider, every provider failed
+        except Exception as e:
             return {"done": True,
                     "stop_reason": f"model unavailable: {str(e)[:200]}"}
         return {"history": state["history"] + [{
@@ -157,9 +155,11 @@ def _decide(spec, render, ask, is_open):
 
 
 def _act(spec, tools, is_open):
+    """The act step: run the chosen tool and decide whether the agent stops."""
     names = [t["name"] for t in spec.tools()]
 
     def act(state):
+        """Run the action, record what it gave, and say whether to stop."""
         h = dict(state["history"][-1])
         action, args = h["action"], h["args"]
         updates, reason = {}, None
@@ -196,9 +196,8 @@ def _act(spec, tools, is_open):
     return act
 
 
-# --------------------------------------------------------------- the loop
 def run(state, decide, act, state_type, max_steps, use_graph=True):
-    """Run the loop to the end. Returns (final state, "langgraph" | "loop")."""
+    """Run decide -> act until done, with LangGraph or the plain loop."""
     if not (use_graph and StateGraph is not None):
         return run_loop(state, decide, act), "loop"
     g = StateGraph(state_type)
@@ -214,7 +213,7 @@ def run(state, decide, act, state_type, max_steps, use_graph=True):
 
 
 def run_loop(state, decide, act):
-    """The same loop without langgraph."""
+    """The same loop without LangGraph."""
     while not state["done"]:
         state = {**state, **decide(state)}
         if state["done"]:
@@ -224,9 +223,8 @@ def run_loop(state, decide, act):
 
 
 def ask_model(ask, system, user):
-    """One model call -> the reply as a dict. A reply that is not JSON, or an
-    empty answer, is a wasted step ({}); an outage (no provider, every
-    provider failed) is raised, for the agent to stop on."""
+    """One model call -> the reply as a dict ({} if not JSON); an outage is
+    raised."""
     try:
         reply = ask(system, user)
     except ValueError:
@@ -239,15 +237,10 @@ def ask_model(ask, system, user):
 
 
 def parse_action(reply):
-    """A reply -> (action, args, thought). Accepts {"action", "args",
-    "thought"} and a native tool call {"name", "arguments"}; drops the
-    prefix gpt-oss puts on tool names it was trained on
-    ("repo_browser.search" -> "search")."""
+    """A reply -> (action, args, thought), whatever shape the model used."""
     if "action" not in reply and "name" in reply:
         reply = {"action": reply.get("name"),
                  "args": reply.get("arguments") or {}}
-    # a model sometimes wraps its whole reply in a made-up "json" tool:
-    # {"action": "json", "args": {"thought", "action", "args"}} - unwrap it
     inner = reply.get("args")
     if (str(reply.get("action", "")).strip().lower() in ("json", "response")
             and isinstance(inner, dict) and "action" in inner):

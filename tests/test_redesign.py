@@ -71,7 +71,7 @@ def test_m2():
     check("the context says what the tender buys and what the buyer has",
           "What this tender buys: Wind turbine simulator" in ctx
           and "previously procured by NRC" in ctx)
-    st = m2_agent.AgentState(reference="t-1", candidates=[{
+    st = dict(reference="t-1", candidates=[{
         "id": 1, "name": "Eocycle", "document": "rfp.pdf", "line_no": 7,
         "evidence": "Generator Eocycle-C5000"}], open_ids=[1], verdicts={},
         context=ctx, history=[], steps=0, done=False, stop_reason="")

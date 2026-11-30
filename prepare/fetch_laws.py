@@ -20,10 +20,6 @@ import time
 from html.parser import HTMLParser
 from tools import paths
 
-try:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
-    pass
 
 RAW_DIR = paths.LAW_PAGES
 TEXT_DIR = paths.LAW_TEXT
