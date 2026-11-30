@@ -29,6 +29,7 @@ import time
 from agents import m1_screener
 from agents import m2_spec_auditor
 from agents import m3_investigator
+from tools import awards
 from agents import m4_case_builder
 from agents import m4_checks
 from pipeline import settings
@@ -46,10 +47,10 @@ def load_shared(verbose=True):
     wstats = m1_screener.method_windows(notices)
     if verbose:
         print(f"notices: {len(notices):,} ({time.time()-t:.0f}s)")
-    graph = m3_investigator.load_graph()
+    graph = awards.load_graph()
     if verbose:
         print(f"awards: "
-              f"{'%s rows' % format(graph['rows'], ',') if graph else 'NOT LOADED (run m3_investigator.py --fetch)'}")
+              f"{'%s rows' % format(graph['rows'], ',') if graph else 'NOT LOADED (run: python tenderlens.py awards --fetch)'}")
     return notices, wstats, graph
 
 
@@ -99,7 +100,7 @@ def gate(ref, row, graph):
         return "not_audit", ACAN_REASON
     if not m1_screener.has_documents(ref):
         return "no_documents", "no documents held for this tender"
-    recs, via = m3_investigator.find_award(ref, row, graph)
+    recs, via = awards.find_award(ref, row, graph)
     if not recs:
         return ("award_not_found", "closed, documents held, but no award "
                 "notice matches it in the award file")
@@ -156,7 +157,7 @@ def select(notices, group=None, refs=None):
         return [r for r in refs if r in notices]
     out = []
     for ref, row in notices.items():
-        code = m3_investigator.first_unspsc4(row.get(m1_screener.C_UNSPSC))
+        code = awards.first_unspsc4(row.get(m1_screener.C_UNSPSC))
         if group and code != group:
             continue
         out.append(ref)

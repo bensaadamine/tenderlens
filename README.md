@@ -40,9 +40,10 @@ pipeline/              one_tender.py (M1–M4 on one tender), stream.py (a famil
 agents/                m1_screener.py, m2_spec_auditor.py + m2_agent.py, m3_investigator.py + m3_agent.py,
                        m4_case_builder.py + m4_checks.py, split_agent.py, rules_agent.py,
                        agent_loop.py (the loop agents 1–3 share), evidence.py (what M2 and M3 hand to M4)
-tools/                 documents.py, sections.py, brands.py (brand rules), wikidata.py, names.py (how names are
-                       compared), llm.py (Groq), local_llm.py (Ollama: answers, embeddings), laws.py (the rules
-                       of law), law_index.py (search over the law texts), paths.py (where every file is)
+tools/                 documents.py, sections.py, brands.py (brand rules), awards.py (the award file),
+                       wikidata.py, names.py (how names are compared), llm.py (Groq), local_llm.py (Ollama:
+                       answers, embeddings), laws.py (the rules of law), law_index.py (search over the law
+                       texts), paths.py (where every file is)
 prepare/               data preparation: profile → docs → text (with OCR); laws (the official law texts)
 interface/             the auditor's page (app.py, data.py, jobs.py, static/)
 deliverables/crispdm/  the report's data-understanding work: eda.py (figures), spec_inspection.py (the first
@@ -134,7 +135,7 @@ One tender, with every agent's reasoning: `python tenderlens.py tender cb-425-92
 
 **Rules assistant:** `python tenderlens.py prepare laws` (once, Windows: the official texts) · `ollama pull gemma4:e4b` and `ollama pull embeddinggemma` (once: the local models) · `python tenderlens.py ask "Can a buyer split a purchase?"` (`--search-only`: keywords, no model) · `python tenderlens.py eval laws` (the search measured: keywords 8/15, meaning 14/15, hybrid 13/15; hybrid is the default).
 
-**Split purchases** (award file only, every goods category): `python tenderlens.py splits` (groups and the rules' verdict) · `splits --agent --labels tests/split_labels.csv` (with the agent, compared with blind labels).
+**Split purchases** (award file only, every goods category): `python tenderlens.py splits` (groups and the rules' verdict) · `splits --agent` (with the agent) · `eval splits` (compared with blind labels).
 
 Tests (no data, no network): `python tenderlens.py test` runs every `tests/test_*.py`; one alone: `python -m tests.test_agents`.
 Measurements: `python tenderlens.py eval m2 [--agent --online] [--split tuning|holdout|sample]` (M2 against labelled names: tuning, held-out, and a random sample of 102 real tenders).

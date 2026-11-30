@@ -36,7 +36,6 @@ What stays in CODE, never left to the model:
 """
 
 
-import collections
 import csv
 import io
 import json
@@ -87,7 +86,7 @@ def first_word(name):
 
 # ------------------------------------------------------- the award file
 class AwardIndex:
-    """Read-only views of the award graph built by m3_investigator."""
+    """Read-only views of the award graph (tools/awards.py)."""
 
     def __init__(self, graph):
         self.g = graph
@@ -284,92 +283,58 @@ def render(state, index):
     return "\n".join(out)
 
 
-def make_nodes(index, ask, shown, accepted=()):
-    """The graph's two nodes. `shown` = names the tools have shown;
+def tools_for(index, winner, shown, accepted):
+    """What each tool does. `shown` = names the tools have shown;
     `accepted` = spellings already stored as the same company."""
-
-    def one_reply(state, final=False):
-        reply = agent_loop.ask_model(ask, FINAL_SYSTEM if final else SYSTEM,
-                                     render(state, index))
-        if "action" not in reply and ("same" in reply
-                                      or "different" in reply):
-            return "decide", reply                  # the final call
-        return agent_loop.parse_action(reply)[:2]
-
-    def decide(state):
-        try:
-            action, args = one_reply(state)
-            if (state["steps"] + 1 >= MAX_STEPS and action != "decide"
-                    and state["open_names"]):
-                action, args = one_reply(state, final=True)
-        except Exception as e:
-            return {"done": True,
-                    "stop_reason": f"model unavailable: {str(e)[:200]}"}
-        return {"history": state["history"] + [{
-                    "step": state["steps"] + 1, "action": action,
-                    "args": args, "observation": ""}],
-                "steps": state["steps"] + 1}
-
-    def act(state):
-        h = dict(state["history"][-1])
-        action, args = h["action"], h["args"]
-        same, different = list(state["same"]), list(state["different"])
-        open_names = list(state["open_names"])
-        reasons = dict(state["reasons"])
-        done = False
+    def variants(state, args):
         name = clean_name(args.get("name"))
-        if action == "variants":
-            found = index.variants(name)
-            shown.update(found)
-            obs = "\n".join(index.describe(n) for n in found) or \
-                f"no other spelling near '{name}'"
-        elif action == "awards":
-            obs = index.awards(name)
-        elif action == "decide":
-            notes = []
-            reason = str(args.get("reason", ""))[:300]
-            for verdict, names in (("same", args.get("same")),
-                                   ("different", args.get("different"))):
-                for n in names if isinstance(names, list) else []:
-                    n = clean_name(n)
-                    if n not in shown:
-                        notes.append(f"'{n}': refused - not a name the "
-                                     f"tools showed; copy the name only, "
-                                     f"without ' - city (codes)'")
-                        continue
-                    if n in same or n in different:
-                        continue
-                    if verdict == "same":
-                        why = allowed_same(index, state["winner"], n,
-                                           list(accepted) + same)
-                        if why:
-                            notes.append(f"'{n}': refused as same - {why}")
-                            continue
-                        same.append(n)
-                    else:
-                        different.append(n)
-                    reasons[n] = reason
-                    if n in open_names:
-                        open_names.remove(n)
-                    notes.append(f"'{n}': {verdict}")
-            obs = "\n".join(notes) or "error: give 'same' and/or 'different'"
-        elif action == "finish":
-            obs, done = "finished", True
-        elif not action:
-            obs = "error: reply with one JSON object with an 'action'"
-        else:
-            obs = (f"error: unknown action '{action}'. Use one of: "
-                   f"variants, awards, decide, finish")
-        h["observation"] = obs
-        stop = done or not open_names or state["steps"] >= MAX_STEPS
-        reason = ("finished by the model" if done else
-                  "every candidate decided" if not open_names else
-                  "step budget used" if stop else "")
-        return {"history": state["history"][:-1] + [h], "same": same,
-                "different": different, "open_names": open_names,
-                "reasons": reasons, "done": stop, "stop_reason": reason}
+        found = index.variants(name)
+        shown.update(found)
+        return "\n".join(index.describe(n) for n in found) or \
+            f"no other spelling near '{name}'"
 
-    return decide, act
+    def decide(state, args):
+        same, different = list(state["same"]), list(state["different"])
+        open_names, reasons = list(state["open_names"]), dict(state["reasons"])
+        notes = []
+        reason = str(args.get("reason", ""))[:300]
+        for verdict, names in (("same", args.get("same")),
+                               ("different", args.get("different"))):
+            for n in names if isinstance(names, list) else []:
+                n = clean_name(n)
+                if n not in shown:
+                    notes.append(f"'{n}': refused - not a name the tools "
+                                 f"showed; copy the name only, without "
+                                 f"' - city (codes)'")
+                    continue
+                if n in same or n in different:
+                    continue
+                if verdict == "same":
+                    why = allowed_same(index, winner, n,
+                                       list(accepted) + same)
+                    if why:
+                        notes.append(f"'{n}': refused as same - {why}")
+                        continue
+                    same.append(n)
+                else:
+                    different.append(n)
+                reasons[n] = reason
+                if n in open_names:
+                    open_names.remove(n)
+                notes.append(f"'{n}': {verdict}")
+        return ("\n".join(notes) or "error: give 'same' and/or 'different'",
+                {"same": same, "different": different,
+                 "open_names": open_names, "reasons": reasons})
+
+    return {"variants": variants,
+            "awards": lambda s, a: index.awards(clean_name(a.get("name"))),
+            "decide": decide}
+
+
+SPEC = agent_loop.Spec(
+    tag="m3_agent", system=SYSTEM, final_system=FINAL_SYSTEM, tools=_tools,
+    final_action="decide", final_keys=("same", "different"),
+    max_steps=MAX_STEPS, all_done="every candidate decided")
 
 
 # ------------------------------------------------------------------- entry
@@ -410,20 +375,14 @@ def aliases_for(winner, graph, ask=None, use_graph=True, path=None,
     if not todo:
         return out
 
-    models = collections.Counter()
-    if ask is None:
-        from tools import llm
-        call = llm.json_asker(models, strong=True, max_tokens=2000,
-                              tag="m3_agent")
-        ask = lambda system, user: call(
-            system, user, tools=None if system == FINAL_SYSTEM else _tools())
-    shown = set(cands)
     state = AgentState(winner=winner, open_names=todo, same=[],
                        different=[], reasons={}, history=[], steps=0,
                        done=False, stop_reason="")
-    decide, act = make_nodes(index, ask, shown, accepted=same)
-    state, engine = agent_loop.run(state, decide, act, AgentState, MAX_STEPS,
-                                   use_graph)
+    state, engine, steps, models = agent_loop.run_agent(
+        SPEC, state, lambda s: render(s, index),
+        tools_for(index, winner, set(cands), same),
+        is_open=lambda s: bool(s["open_names"]), ask=ask,
+        use_graph=use_graph, state_type=AgentState)
 
     today = time.strftime("%Y-%m-%d")
     rows = [{"winner": winner, "name": n, "verdict": v,
@@ -432,12 +391,8 @@ def aliases_for(winner, graph, ask=None, use_graph=True, path=None,
             for v in ("same", "different") for n in state[v]]
     if store and rows:
         save_aliases(rows, path)
-    trace += [f"step {h['step']}: {h['action']} "
-              f"{json.dumps(h['args'], ensure_ascii=False)[:120]} -> "
-              f"{h['observation'].replace(chr(10), ' | ')[:400]}"
-              for h in state["history"]]
     out.update(same=same + state["same"],
                different=different + state["different"],
                steps=state["steps"], stop_reason=state["stop_reason"],
-               engine=engine, models=dict(models), trace=trace)
+               engine=engine, models=models, trace=trace + steps)
     return out

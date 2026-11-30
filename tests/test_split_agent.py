@@ -12,9 +12,10 @@ import sys
 import tempfile
 
 from agents import split_agent as sa
+from tools import awards
 
 FAILS = 0
-C = sa.C
+C = awards.CONTRACT_COLUMNS
 BUYER = "Public Works"
 # (contract, date, value, method, title, supplier, category)
 ROWS = [
@@ -77,13 +78,13 @@ def main():
     tmp = tempfile.mkdtemp()
     path = os.path.join(tmp, "awards.csv")
     write_awards(path)
-    recs = sa.load_records(path)
+    recs = awards.load_records(path)
     groups = sa.find_groups(recs)
     by_sup = {g["supplier_key"]: g for g in groups}
     index = sa.Index(recs)
 
-    check("money: thousands comma, decimals", sa.money("4,434.00") == 4434.0
-          and sa.money("1 234,50") == 1234.5 and sa.money("13,600") == 13600)
+    check("money: thousands comma, decimals", awards.money("4,434.00") == 4434.0
+          and awards.money("1 234,50") == 1234.5 and awards.money("13,600") == 13600)
     check("the rule finds the two groups and only them",
           sorted(by_sup) == ["asokan", "teknion limited"])
     check("spellings of one supplier are one supplier",
@@ -149,8 +150,8 @@ def main():
           out["verdict"] == "" and out["stop_reason"] ==
           "finished by the model")
 
-    replies = [{"action": "habit", "args": {}}] * (sa.MAX_STEPS - 1) + [
-        {"action": "habit", "args": {}},
+    replies = [{"action": "history", "args": {}}] * (sa.MAX_STEPS - 1) + [
+        {"action": "history", "args": {}},
         {"verdict": "unclear", "reason": "cannot tell"}]
     out = sa.judge(a, index, ask=script(*replies), use_graph=False)
     check("last step: the final call without tools gives the verdict",
@@ -165,9 +166,6 @@ def main():
     check("detail shows one award; an unknown id is said",
           "Lockers for Halifax" in index.detail("K4")
           and "no award" in index.detail("K99"))
-    check("habit counts this buyer's near-limit awards",
-          "8 non-competitive" in index.habit(a) and "1 between" in
-          index.habit(a) and "0 of them to this supplier" in index.habit(a))
     check("a split routes to watch, never alert",
           sa.route("split") == "watch" and sa.route("separate") == "close")
 

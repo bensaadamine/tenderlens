@@ -844,7 +844,7 @@ AGENTS = [
      "reads": "the award file alone (no documents)",
      "decides": "Are these contracts, each under $25,000, one need cut "
                 "into pieces?",
-     "tools": "history, habit, detail, decide, finish",
+     "tools": "history, detail, decide, finish",
      "code_keeps": "Rules find the groups and compute every number; "
                    "\u201csplit\u201d needs a quote found in two of the "
                    "contracts' own titles; it reaches watch, never alert.",

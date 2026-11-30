@@ -15,6 +15,7 @@ import sys
 import tempfile
 
 from agents import m3_investigator as m3
+from tools import awards
 from agents import m4_case_builder as m4
 
 FAILS = 0
@@ -62,7 +63,7 @@ def main():
     awards_file(tmp)
 
     print("M3 investigator")
-    g = m3.load_graph(tmp)
+    g = awards.load_graph(tmp)
     check("columns detected, English not French",
           g["cols"]["supplier"].endswith("-eng")
           and g["cols"]["buyer"].endswith("-eng"))
@@ -82,7 +83,7 @@ def main():
           r["findings"][0]["kind"] == "dependent_supplier")
     other = dict(notice, **{"title-titre-eng": "Paving project"})
     check("a reused solicitation number with an unrelated title is not "
-          "the award", m3.find_award("cb-x", other, g) == ([], ""))
+          "the award", awards.find_award("cb-x", other, g) == ([], ""))
     check("depth 2 ran and the trace says so",
           any("depth 2" in t for t in r["trace"]))
     check("M3 findings are context, not evidence (decision 4)",
@@ -104,7 +105,7 @@ def main():
         p2 = os.path.join(tempfile.mkdtemp(), "awards.csv")
         awards_file(p2, order)
         a = m3.investigate("cb-s", {"solicitationNumber-numeroSollicitation":
-                                    "W-SPLIT", "title-titre-eng": "Dump trucks"}, m3.load_graph(p2))["award"]
+                                    "W-SPLIT", "title-titre-eng": "Dump trucks"}, awards.load_graph(p2))["award"]
         picks.append((a["supplier"], a["winners"]))
     check("the winner no longer depends on the file's row order",
           picks[0] == picks[1] and picks[0][0] == "Bravo Trucks Ltd")

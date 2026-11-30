@@ -10,7 +10,7 @@ TENDERLENS - the one command. Every part of the system starts here.
     python tenderlens.py serve                     the auditor's page (to decide, families,
                                                    rules, how it works)
     python tenderlens.py test                      every offline test (no data, no network)
-    python tenderlens.py eval m2|laws [...]  the measurements
+    python tenderlens.py eval m2|laws|splits [...]  the measurements
     python tenderlens.py update [--groups 2510,4110]
                                                    download the latest notices, awards
                                                    and documents, then run the new
@@ -48,13 +48,14 @@ COMMANDS = {
     "run": "pipeline.stream",
     "update": "pipeline.update",
     "serve": "interface.app",
-    "awards": "agents.m3_investigator",
+    "awards": "tools.awards",
     "splits": "agents.split_agent",
     "ask": "agents.rules_agent",
     "llm": "tools.llm",
 }
 EVALS = {"m2": "tests.m2_eval", 
-         "laws": "tests.law_eval"}
+         "laws": "tests.law_eval",
+         "splits": "tests.split_eval"}
 PREPARE = {"profile": "prepare.profile_tenders", 
            "docs": "prepare.fetch_docs",
            "text": "prepare.extract_text", 
@@ -83,6 +84,13 @@ def run_tests():
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     os.chdir(ROOT)
+    # names and documents are French and English: print them as UTF-8 even
+    # into a Windows log file (every command runs through here)
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__)
         return 0

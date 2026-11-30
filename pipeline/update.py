@@ -39,7 +39,7 @@ import sys
 import time
 
 from agents.m1_screener import C_REF, TENDERS
-from agents.m3_investigator import AWARDS, AWARDS_URL, fetch
+from tools.awards import AWARDS, AWARDS_URL, fetch
 from pipeline.stream import PROGRESS, known_groups
 from prepare.profile_tenders import FEED
 from tools import paths

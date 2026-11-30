@@ -23,7 +23,7 @@ The teacher found the code too long and too hard to explain. Done:
 ## Left
 1. **Once, on Windows:** `python tenderlens.py prepare text --upgrade` — OCR on the 292 documents with scanned pages and full reading of the 355 Excel files (about an hour). Then `python tenderlens.py demo` and `python tenderlens.py eval m2 --agent --online --split holdout` online: 1 demo tender and 4 held-out tenders have new text, so their agent answers must be asked again.
 2. A feature to replace level 2 (to discuss).
-3. `python tenderlens.py splits --agent --redo --labels tests/split_labels.csv` — agent 3 with the specific-quote rule.
+3. `python tenderlens.py eval splits --agent --redo` — agent 3 with the specific-quote rule.
 
 Report and slides: another team member.
 

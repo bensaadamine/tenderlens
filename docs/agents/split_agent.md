@@ -12,21 +12,20 @@ A goods contract may be given to a supplier without bids only if it is **$25,000
 
 ## Why it matters
 - It needs **no tender documents**: it works for every goods category, including the non-competitive contracts M2 never reads.
-- It is real judgement: two furniture contracts a week apart can be one office fit-out cut in two, or two unrelated orders. Titles, reference codes, end users and the buyer's habits decide it; a date-and-amount rule cannot.
+- It is real judgement: two furniture contracts a week apart can be one office fit-out cut in two, or two unrelated orders. Titles, reference codes, end users and the pair's history decide it; a date-and-amount rule cannot.
 
 ## Input
 `data/awards.csv` (one record per contract: its newest amendment).
 
 ## How it works
 1. **Rules find the groups** (code, exact): same buyer, same supplier, non-competitive goods awards of $25,000 or less each, the later ones within 30 days of the first, together over $25,000. In all goods: **15 groups** (2026-11-25), almost all office furniture bought by Public Works. The code also computes the facts: total, days, awards on the same day, awards at 95% of the limit or more, a reference code repeated in two titles.
-2. **The rules' own verdict** (to compare with the agent): a code in two titles, or two awards on one day → split.
+2. **The rules' own verdict** (used when no model answers, and to compare with the agent): a code in two titles, or two awards on one day → split.
 3. **The agent judges each group:** `split` (one need cut into pieces), `separate` (different needs close in time), or `unclear`. LangGraph loop (`agents/agent_loop.py`, shared with M2 and M3), 5 steps; the last call has no tools.
 
 ## Tools the agent chooses from
 | Tool | Gives |
 |---|---|
 | `history` | every award from this buyer to this supplier, any method, any value |
-| `habit` | how often this buyer gives *any* supplier a non-competitive goods award near the limit (a buyer that does it with everyone is not favouring one) |
 | `detail` | one award in full: description, end user, place, dates |
 | `decide` | the verdict, a one-sentence reason, and for `split` a quote |
 | `finish` | stop without a verdict |
@@ -42,19 +41,19 @@ It runs at the end of every update (`python tenderlens.py update`, the page's **
 
 ## How it is checked
 - `python -m tests.test_split_agent`: the rules and the agent's code checks with a scripted fake model (no network).
-- `python tenderlens.py splits --agent --labels tests/split_labels.csv`: rules vs agent against labels. **The labels were written blind** by a separate agent that saw only the groups, never the rules' or the agent's answers: 2 split, 10 separate, 3 unclear.
+- `python tenderlens.py eval splits [--agent]` (`tests/split_eval.py`): rules vs agent against `tests/split_labels.csv`. **The labels were written blind** by a separate agent that saw only the groups, never the rules' or the agent's answers: 2 split, 10 separate, 3 unclear.
 - Rules alone: **10 of 15 as labelled, 3 false splits, 0 missed.**
 - **Agent, first run (2026-11-25):** 9 of the 12 it decided as labelled, 2 false splits, 0 missed; the rules on the same 12: also 9 of 12 (1 false split). The agent cleared the rules' false split (MBH: different items on the same day). 3 groups had no verdict: each time the agent said split, the quote check refused it ("furniture", "LDV Teknion" are not phrases shared by two titles) — 2 of those 3 are labelled separate, so the check stopped 2 false splits.
 - **What the run taught, fixed as general rules:** the 2 false splits passed with generic quotes ("Office Seating" is in 29% of that buyer and supplier's other contracts; the real splits quote a reference code found in none) → a quote must be specific to the group; a split never backed by a quote → unclear, not "no verdict"; a reply wrapped in a made-up "json" tool is unwrapped (shared loop). The 1-in-10 threshold was set on these 15 groups, with no held-out set: say so when presenting.
-- Next run: `python tenderlens.py splits --agent --redo --labels tests/split_labels.csv` (asks again on every group).
+- Next run: `python tenderlens.py eval splits --agent --redo` (asks again on every group).
 
 ## Run it
 ```bash
-python tenderlens.py splits                                   # groups + rules
-python tenderlens.py splits --agent --labels tests/split_labels.csv   # + agent (Groq)
-python tenderlens.py splits --agent --redo --labels tests/split_labels.csv   # ask again on every group
-python tenderlens.py splits --families 5610                   # one family
-python tenderlens.py splits --export results/splits/to_label.md       # groups only, for labelling
+python tenderlens.py splits                          # groups + rules
+python tenderlens.py splits --agent                  # + the agent on new groups (Groq)
+python tenderlens.py splits --families 5610          # one family
+python tenderlens.py eval splits [--agent --redo]    # against the blind labels
+python tenderlens.py eval splits --export FILE       # groups only, for labelling
 ```
 
 ## Known limits

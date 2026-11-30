@@ -14,6 +14,7 @@ import tempfile
 
 from agents import m3_agent
 from agents import m3_investigator
+from tools import awards
 
 FAILS = 0
 HEAD = ["title-titre-eng", "referenceNumber-numeroReference",
@@ -67,7 +68,7 @@ def make_graph(tmp):
             w.writerow([f"Lab instrument {sol}", f"ref-{sol}", sol,
                         "2025-01-01", "1000", "41110000", sup, city, pc,
                         BUYER])
-    return m3_investigator.load_graph(path)
+    return awards.load_graph(path)
 
 
 def main():
@@ -142,7 +143,7 @@ def main():
           and "variants" not in m3_agent.FINAL_SYSTEM.split("Reply")[1])
 
     # --- the counts in m3_investigator use the decisions
-    row = {m3_investigator.C_SOL_TENDER: "S1", "title-titre-eng": "Lab instrument",
+    row = {awards.C_SOL_TENDER: "S1", "title-titre-eng": "Lab instrument",
            "contractingEntityName-nomEntitContractante-eng": BUYER}
     plain = m3_investigator.investigate("t", row, g, agent=False)
     real = m3_agent.aliases_for

@@ -326,31 +326,49 @@ NAME_RESULT = {"finding": "kept as a finding", "cleared": "cleared",
 
 def narrative_plain(route, claims, award, m2, followups=None):
     """The case page text: why it is listed, what we could not check, the
-    supplier's history. Built only from scored, verified claims."""
+    brand names checked, the supplier's history. Built only from scored,
+    verified claims."""
     for c in claims:
         c["plain"] = plain_text(c, award)
         c["nature"] = NATURE.get(c["kind"], "Context")
     scored = sorted([c for c in claims if c.get("points")],
                     key=lambda c: -c["points"])
-    if route == "alert":
-        head = ("The competition on this contract does not appear to have "
-                "been genuine.")
-    elif route == "watch":
-        head = "This contract is worth an auditor's review."
-    elif scored:
-        head = ("Not in the audit queue: the only signals are what the buyer "
-                "declared on the notice, or context. Kept for ranking.")
-    else:
-        head = ("No checkable signal suggests the competition on this "
-                "contract was anything other than genuine.")
-    out = [head]
+    m2 = m2 or {}
+    out = [_headline(route, scored)]
     if scored:
         out.append("\nWhy it is listed" if route != "close"
                    else "\nSignals on record")
-        for c in scored[:6]:
-            out.append(f"- {c['plain']} ({c['nature']}.)")
+        out += [f"- {c['plain']} ({c['nature']}.)" for c in scored[:6]]
+    gaps = _gaps(m2, award)
+    if gaps:
+        out += ["\nWhat we could not check"] + [f"- {g}" for g in gaps]
+    out += _names_checked(m2)
+    if award and award.get("supplier"):
+        out += ["\nSupplier history", _supplier_line(award, claims)]
+    if followups:
+        out.append("\nChecked again before ranking")
+        out += [f"- {x['text']}" for x in followups]
+    out.append("\nThese are hypotheses with evidence attached, not findings "
+               "of wrongdoing. A person decides.")
+    return "\n".join(out)
+
+
+def _headline(route, scored):
+    if route == "alert":
+        return ("The competition on this contract does not appear to have "
+                "been genuine.")
+    if route == "watch":
+        return "This contract is worth an auditor's review."
+    if scored:
+        return ("Not in the audit queue: the only signals are what the buyer "
+                "declared on the notice, or context. Kept for ranking.")
+    return ("No checkable signal suggests the competition on this "
+            "contract was anything other than genuine.")
+
+
+def _gaps(m2, award):
+    """What could not be checked, in plain words."""
     gaps = []
-    m2 = m2 or {}
     if not m2.get("readable"):
         gaps.append("No tender documents were published, so the "
                     "specification was not read.")
@@ -362,47 +380,46 @@ def narrative_plain(route, claims, award, m2, followups=None):
                         f"language model).")
     if not award:
         gaps.append("No award notice was found, so the winner is unknown.")
-    if gaps:
-        out.append("\nWhat we could not check")
-        out += [f"- {g}" for g in gaps]
+    return gaps
+
+
+def _names_checked(m2):
+    """The brand names the tender raised and who settled each."""
     names = [n for n in m2.get("names") or [] if n["result"] != "dropped"]
     dropped = len(m2.get("names") or []) - len(names)
-    if names:
-        out.append("\nBrand names checked")
-        out += [f"- {n['name']}: {NAME_RESULT[n['result']]} - "
-                f"{n['decided_by']}" for n in names[:NAMES_SHOWN]]
-        more = len(names) - NAMES_SHOWN
-        if more > 0 or dropped:
-            out.append("- " + "; ".join(
-                ([f"{more} more"] if more > 0 else [])
-                + ([f"{dropped} other name(s) dropped as not brands"]
-                   if dropped else []))
-                + " (technical details)")
-    if award and award.get("supplier"):
-        out.append("\nSupplier history")
-        tot, mine = award.get("buyer_awards_in_group"), \
-            award.get("to_this_supplier")
-        sup = award["supplier"].rstrip(". ")
-        others = [w for w in award.get("winners") or [] if w != award["supplier"]]
-        line = f"- Awarded to {sup}."
-        if others:
-            line += (f" The award notices name {len(others)} other "
-                     f"supplier(s) for this tender: " + "; ".join(others)
-                     + ".")
-        if tot:
-            line += (f" This buyer gave {tot} contract(s) in this category to "
-                     f"{award.get('distinct_suppliers')} supplier(s); "
-                     f"{sup} won {mine}.")
-            if not any(c["kind"] in ("recurring_supplier",
-                                     "dependent_supplier") for c in claims):
-                line += " No sign of a favoured supplier."
-        if award.get("other_spellings"):
-            line += (" Counted with its other spelling(s) in the award "
-                     "notices: " + "; ".join(award["other_spellings"]) + ".")
-        out.append(line)
-    if followups:
-        out.append("\nChecked again before ranking")
-        out += [f"- {x['text']}" for x in followups]
-    out.append("\nThese are hypotheses with evidence attached, not findings "
-               "of wrongdoing. A person decides.")
-    return "\n".join(out)
+    if not names:
+        return []
+    out = ["\nBrand names checked"]
+    out += [f"- {n['name']}: {NAME_RESULT[n['result']]} - {n['decided_by']}"
+            for n in names[:NAMES_SHOWN]]
+    more = len(names) - NAMES_SHOWN
+    if more > 0 or dropped:
+        out.append("- " + "; ".join(
+            ([f"{more} more"] if more > 0 else [])
+            + ([f"{dropped} other name(s) dropped as not brands"]
+               if dropped else []))
+            + " (technical details)")
+    return out
+
+
+def _supplier_line(award, claims):
+    """Who won, the buyer's other suppliers in the category, spellings."""
+    tot, mine = award.get("buyer_awards_in_group"), \
+        award.get("to_this_supplier")
+    sup = award["supplier"].rstrip(". ")
+    others = [w for w in award.get("winners") or [] if w != award["supplier"]]
+    line = f"- Awarded to {sup}."
+    if others:
+        line += (f" The award notices name {len(others)} other "
+                 f"supplier(s) for this tender: " + "; ".join(others) + ".")
+    if tot:
+        line += (f" This buyer gave {tot} contract(s) in this category to "
+                 f"{award.get('distinct_suppliers')} supplier(s); "
+                 f"{sup} won {mine}.")
+        if not any(c["kind"] in ("recurring_supplier", "dependent_supplier")
+                   for c in claims):
+            line += " No sign of a favoured supplier."
+    if award.get("other_spellings"):
+        line += (" Counted with its other spelling(s) in the award "
+                 "notices: " + "; ".join(award["other_spellings"]) + ".")
+    return line

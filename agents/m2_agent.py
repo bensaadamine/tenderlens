@@ -44,9 +44,6 @@ three agents.
 """
 
 
-import collections
-import functools
-import inspect
 import json
 import re
 from typing import TypedDict
@@ -71,8 +68,6 @@ READ_RADIUS = 6        # lines either side for the read tool
 SEARCH_HITS = 8        # hits returned by the search tool
 QUOTE_WINDOW = 3       # look for the quote here first, then in the document
 OBS_CHARS = 1500       # longest observation kept in the prompt
-REPEATS_ALLOWED = 1    # the same call again once is answered "already done";
-                       # a second repeat takes that tool away for the tender
 HISTORY_KEPT = MAX_STEPS   # steps shown to the model: all of them (shown
                            # fewer, it forgot what it read and searched again)
 
@@ -289,17 +284,6 @@ finish       {}                              stop; unlettered ones stay unresolv
 LOOKUPS = ("search", "read", "equivalents", "wikidata")
 
 
-def blocked(history):
-    """Tools taken away: a look-up the model repeated, same arguments, more
-    than REPEATS_ALLOWED times. Measured 2026-11-29 (Axis camera, 2510): the
-    model asked for the same line 5 times; told "already done", it went on."""
-    seen = collections.Counter(
-        (h["action"], json.dumps(h["args"], sort_keys=True))
-        for h in history if h["action"] in LOOKUPS)
-    return sorted({a for (a, _), n in seen.items()
-                   if n > REPEATS_ALLOWED + 1})
-
-
 def render(state):
     """The prompt for one decision: what is open and what was seen so far."""
     by_id = {c["id"]: c for c in state["candidates"]}
@@ -307,7 +291,7 @@ def render(state):
     out = [f"Tender {state['reference']}. Steps left: {left}."]
     if state.get("context"):
         out += ["", state["context"]]
-    gone = blocked(state["history"])
+    gone = agent_loop.blocked(state["history"], LOOKUPS)
     if gone:
         out.append(f"No longer available, you repeated it: {', '.join(gone)}. "
                    f"Use another tool or classify.")
@@ -336,7 +320,7 @@ def render(state):
     return "\n".join(out)
 
 
-def _tools(drop=()):
+def _tools():
     from tools import llm
     t = llm.tool
     out = [
@@ -364,7 +348,7 @@ def _tools(drop=()):
           ["verdicts"]),
         t("finish", "Stop; candidates without a letter stay unresolved."),
     ]
-    return [x for x in out if x["name"] not in drop]
+    return out
 
 
 # The last call has no tool menu at all. Measured 2026-10-22: with the menu,
@@ -381,89 +365,27 @@ Reply with ONE JSON object and nothing else:
 """
 
 
-# ----------------------------------------------------------- decide and act
-def make_nodes(text, ask, online=False):
-    """The graph's two nodes, bound to one tender's text and one model."""
+# ------------------------------------------------------------- its tools
+def tools_for(text, candidates, online=False):
+    """What each tool does, bound to one tender's text."""
+    def wikidata_(state, args):
+        v = wikidata.verify_brand(str(args.get("name") or ""),
+                                  offline=not online)
+        return {True: "a company on Wikidata", False: "not a company on "
+                "Wikidata", None: "unknown to Wikidata"}[v]
 
-    def one_reply(state, final=False):
-        """One model call -> (action, args, thought). Raises if no model.
-        A tool taken away is left out of the model's menu."""
-        gone = blocked(state["history"])
-        call = (functools.partial(ask, drop=gone)
-                if gone and "drop" in inspect.signature(ask).parameters
-                else ask)
-        reply = agent_loop.ask_model(
-            call, FINAL_SYSTEM if final else SYSTEM, render(state))
-        if "action" not in reply and "verdicts" in reply:  # the final call
-            reply = {"action": "classify",
-                     "args": {"verdicts": reply["verdicts"]}}
-        return agent_loop.parse_action(reply)
+    def classify(state, args):
+        obs, verdicts, open_ids = _classify(
+            text, candidates, args.get("verdicts"), dict(state["verdicts"]),
+            list(state["open_ids"]), state["steps"])
+        return obs, {"verdicts": verdicts, "open_ids": open_ids}
 
-    def decide(state):
-        try:
-            action, args, thought = one_reply(state)
-            if (state["steps"] + 1 >= MAX_STEPS and action != "classify"
-                    and state["open_ids"]):
-                # Measured 2026-10-22: the model ignored "LAST STEP" and
-                # searched again. One more call, asking only for letters.
-                action, args, thought = one_reply(state, final=True)
-        except Exception as e:        # no provider, every provider failed
-            return {"done": True, "stop_reason": f"model unavailable: "
-                                                 f"{str(e)[:200]}"}
-        return {"history": state["history"] + [{
-                    "step": state["steps"] + 1, "action": action,
-                    "args": args, "thought": thought, "observation": ""}],
-                "steps": state["steps"] + 1}
-
-    def act(state):
-        h = dict(state["history"][-1])
-        action, args = h["action"], h["args"]
-        verdicts = dict(state["verdicts"])
-        open_ids = list(state["open_ids"])
-        done = False
-        same = [p["step"] for p in state["history"][:-1]
-                if p["action"] == action and p["args"] == args
-                and action in LOOKUPS]
-        if action in blocked(state["history"][:-1]):
-            obs = (f"error: '{action}' is no longer available - you repeated "
-                   f"it. Use another tool or classify.")
-        elif same:
-            obs = (f"already done at step {same[0]} - same result as there. "
-                   f"Do not repeat: classify with what you know.")
-        elif action == "search":
-            obs = text.search(args.get("text") or args.get("query"))
-        elif action == "read":
-            obs = text.read(args.get("document") or args.get("path"),
-                            args.get("line"))
-        elif action == "equivalents":
-            obs = text.equivalents()
-        elif action == "wikidata":
-            name = str(args.get("name") or "")
-            v = wikidata.verify_brand(name, offline=not online)
-            obs = {True: "a company on Wikidata", False: "not a company on "
-                   "Wikidata", None: "unknown to Wikidata"}[v]
-        elif action == "classify":
-            obs, verdicts, open_ids = _classify(
-                text, state["candidates"], args.get("verdicts"),
-                verdicts, open_ids, h["step"])
-        elif action == "finish":
-            obs, done = "finished", True
-        elif not action:
-            obs = ("error: your reply was not one JSON object with an "
-                   "'action' - reply with JSON only")
-        else:
-            obs = (f"error: unknown action '{action}'. Use one of: search, "
-                   f"read, equivalents, wikidata, classify, finish")
-        h["observation"] = obs
-        stop = done or not open_ids or state["steps"] >= MAX_STEPS
-        reason = ("finished by the model" if done else
-                  "every candidate lettered" if not open_ids else
-                  "step budget used" if stop else "")
-        return {"history": state["history"][:-1] + [h],
-                "verdicts": verdicts, "open_ids": open_ids,
-                "done": stop, "stop_reason": reason}
-
-    return decide, act
+    return {"search": lambda s, a: text.search(a.get("text")
+                                               or a.get("query")),
+            "read": lambda s, a: text.read(a.get("document") or a.get("path"),
+                                           a.get("line")),
+            "equivalents": lambda s, a: text.equivalents(),
+            "wikidata": wikidata_, "classify": classify}
 
 
 def _classify(text, candidates, items, verdicts, open_ids, step):
@@ -517,25 +439,25 @@ def context(text, title=""):
             + text.owned())
 
 
+SPEC = agent_loop.Spec(
+    tag="m2_agent", system=SYSTEM, final_system=FINAL_SYSTEM, tools=_tools,
+    final_action="classify", final_keys=("verdicts",),
+    keep_final=("verdicts",), max_steps=MAX_STEPS, max_tokens=3000,
+    lookups=LOOKUPS, all_done="every candidate lettered",
+    no_json="error: your reply was not one JSON object with an 'action' - "
+            "reply with JSON only")
+
+
 def classify_tender(reference, candidates, ask=None, online=False,
                     text_dir=None, use_graph=True, title=""):
     """Letter every candidate of one tender.
 
     candidates: [{"name", "document", "line_no", "evidence"}] from the rules.
     title: the notice's title - what the tender buys, shown to the model.
-    ask: (system, user) -> dict; defaults to the shared LLM (strong model).
+    ask: (system, user) -> dict; defaults to the Groq model.
     Returns {"verdicts": [...], "unresolved": [...], "steps", "stop_reason",
              "models", "trace"} - models: which model answered, how often.
     """
-    models = collections.Counter()
-    if ask is None:
-        from tools import llm
-        call = llm.json_asker(models, strong=True, max_tokens=3000,
-                              tag="m2_agent")
-        # native tools on investigating steps; the final call has none
-        ask = lambda system, user, drop=(): call(
-            system, user,
-            tools=None if system == FINAL_SYSTEM else _tools(drop))
     cands = [dict(c, id=i + 1) for i, c in enumerate(candidates)]
     if not cands:
         return {"verdicts": [], "unresolved": [], "steps": 0,
@@ -546,20 +468,15 @@ def classify_tender(reference, candidates, ask=None, online=False,
                        open_ids=[c["id"] for c in cands], verdicts={},
                        context=context(text, title), history=[], steps=0,
                        done=False, stop_reason="")
-    decide, act = make_nodes(text, ask, online)
-    state, engine = agent_loop.run(state, decide, act, AgentState, MAX_STEPS,
-                                   use_graph)
-
+    state, engine, trace, models = agent_loop.run_agent(
+        SPEC, state, render, tools_for(text, cands, online),
+        is_open=lambda s: bool(s["open_ids"]), ask=ask, use_graph=use_graph,
+        state_type=AgentState)
     by_id = {c["id"]: c for c in cands}
     verdicts = [dict(by_id[int(i)], **v) for i, v in state["verdicts"].items()]
     for v in verdicts:
         v["page"] = text.page_of(v["document"], v["line"])
-    trace = [f"step {h['step']}: {h['action']} "
-             f"{json.dumps(h['args'], ensure_ascii=False)[:120]} -> "
-             f"{h['observation'].replace(chr(10), ' | ')[:400]}"
-             for h in state["history"]]
     return {"verdicts": verdicts,
             "unresolved": [by_id[i] for i in state["open_ids"]],
             "steps": state["steps"], "stop_reason": state["stop_reason"],
-            "engine": engine, "models": dict(models),
-            "trace": trace}
+            "engine": engine, "models": models, "trace": trace}
