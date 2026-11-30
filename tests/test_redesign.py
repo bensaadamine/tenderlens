@@ -11,6 +11,7 @@ The 2026-11-01 changes, tested offline (no data, no network, no tokens):
 """
 
 
+from agents import prompts
 import io
 import os
 import sys
@@ -78,7 +79,7 @@ def test_m2():
     check("the model sees the context before its first step",
           "previously procured by NRC" in m2_agent.render(st))
     check("the instructions carry the supply test; no facts tool",
-          "must SUPPLY" in m2_agent.SYSTEM
+          "must SUPPLY" in prompts.M2_SYSTEM
           and "facts" not in [t["name"] for t in m2_agent._tools()])
 
 

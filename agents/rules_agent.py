@@ -16,6 +16,7 @@ import argparse
 import os
 import sys
 
+from agents import prompts
 from tools import law_index, names
 
 
@@ -23,26 +24,6 @@ from tools import law_index, names
 SHOWN = 6
 # longest passage shown
 PASSAGE_CHARS = 1200
-
-# instructions: turn the question into search words
-PLAN = """You turn an auditor's question about Canadian federal procurement
-into search words for the official texts (regulations, trade agreements,
-Supply Manual). Use the texts' own vocabulary: e.g. "split a purchase" ->
-"divide procurement requirements valuation"; "brand" -> "trademark trade
-name technical specifications"; "sole source" -> "limited tendering without
-soliciting bids". Reply with JSON only: {"search": "<8-15 words>"}"""
-
-# instructions: answer from the passages, with quotes
-ANSWER = """You help a Canadian government auditor understand federal
-procurement rules. Answer ONLY from the PASSAGES below. Explain what they
-say, in plain words, in 2-5 sentences; never give legal advice; never cite
-an article the passages do not show. Every point needs a quote: exact
-words copied from one passage (5-25 words), with that passage's id.
-If the passages do not answer the question, say so.
-
-Reply with JSON only, either
-{"answer": "...", "citations": [{"id": "<passage id>", "quote": "<exact words>"}]}
-or {"not_found": "<one sentence: what is missing>"}"""
 
 
 # the plan's JSON shape
@@ -114,7 +95,7 @@ def ask_rules(question, index=None, ask=None, model=True, cache_only=False,
         if ask is None:
             ask = lambda system, user: local_llm.ask_json(
                 system, user, cache_only=cache_only,
-                schema=PLAN_SCHEMA if system == PLAN else ANSWER_SCHEMA)
+                schema=PLAN_SCHEMA if system == prompts.RULES_PLAN else ANSWER_SCHEMA)
             out["model"] = local_llm.model()
         if embed is None:
             embed = lambda *x: local_llm.embed(*x, cache_only=cache_only)
@@ -132,7 +113,7 @@ def ask_rules(question, index=None, ask=None, model=True, cache_only=False,
     first = find(question)
     out["passages"] = first
     try:
-        plan = ask(PLAN, f"QUESTION: {question}")
+        plan = ask(prompts.RULES_PLAN, f"QUESTION: {question}")
         words = str(plan.get("search", ""))[:200]
         out.update(search=words, steps=1)
         out["trace"].append(f"plan: search words \u201c{words}\u201d")
@@ -144,7 +125,7 @@ def ask_rules(question, index=None, ask=None, model=True, cache_only=False,
                 + "\n\n".join(show(p) for p in shown))
         ids = {p["id"] for p in shown}
         for attempt in (1, 2):
-            reply = ask(ANSWER, user)
+            reply = ask(prompts.RULES_ANSWER, user)
             out["steps"] += 1
             if reply.get("not_found") and not reply.get("answer"):
                 out.update(not_found=str(reply["not_found"])[:300],

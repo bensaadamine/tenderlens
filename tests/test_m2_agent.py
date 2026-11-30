@@ -9,6 +9,7 @@ graph and the plain loop give the same result.
 """
 
 
+from agents import prompts
 import os
 import sys
 import tempfile
@@ -141,8 +142,8 @@ def main():
                                               for u in seen[:-2]))
     check("a last step that is not 'classify' gets one more call",
           len(seen) == m2_agent.MAX_STEPS + 1
-          and systems[-1] == m2_agent.FINAL_SYSTEM
-          and "search" not in m2_agent.FINAL_SYSTEM)
+          and systems[-1] == prompts.M2_FINAL
+          and "search" not in prompts.M2_FINAL)
 
     out = run(scripted(*([{"action": "search", "args": {"text": "x"}}]
                          * (m2_agent.MAX_STEPS - 1)

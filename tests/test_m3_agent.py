@@ -6,6 +6,7 @@ award file - no network, no real data.
 """
 
 
+from agents import prompts
 import csv
 import io
 import os
@@ -139,8 +140,8 @@ def main():
     m3_agent.aliases_for(W, g, ask=spy, path=os.path.join(tmp, "a3.csv"),
                          store=False)
     check("the last call has no tool menu",
-          seen[-1] == m3_agent.FINAL_SYSTEM
-          and "variants" not in m3_agent.FINAL_SYSTEM.split("Reply")[1])
+          seen[-1] == prompts.M3_FINAL
+          and "variants" not in prompts.M3_FINAL.split("Reply")[1])
 
     # --- the counts in m3_investigator use the decisions
     row = {awards.C_SOL_TENDER: "S1", "title-titre-eng": "Lab instrument",

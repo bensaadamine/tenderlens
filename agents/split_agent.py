@@ -29,7 +29,7 @@ import sys
 import time
 from datetime import date
 
-from agents import agent_loop
+from agents import agent_loop, prompts
 from tools import names, paths
 from tools.awards import AWARDS, key, load_records
 
@@ -172,47 +172,6 @@ def quote_holds(g, quote, index):
     return None
 
 
-# the agent's instructions
-SYSTEM = f"""You help a government auditor in Canada. A goods contract may
-be given to a supplier without competition only if it is ${LIMIT:,} or
-less. Cutting ONE need into several contracts so that each stays under that
-limit avoids the competition the rule requires.
-
-Below is a GROUP: one buyer gave one supplier several non-competitive goods
-contracts, each under the limit, within {WINDOW_DAYS} days, together over it.
-Decide whether it is:
-  split     ONE need cut into pieces: the same project, order or reference
-            code, the same items for the same place, pieces bought on the
-            same day, values placed just under the limit.
-  separate  different needs that happen to be close in time: different
-            items, different end users or places, a supplier this buyer
-            uses for routine small orders all year.
-  unclear   the records cannot tell.
-A wrong "split" accuses a buyer; when the records do not show one need, say
-separate or unclear. Values and dates are computed for you; never compute.
-
-Reply with ONE JSON object and nothing else:
-{{"thought": "<one sentence>", "action": "<tool>", "args": {{...}}}}
-
-Tools:
-history  {{}}                    every award from this buyer to this supplier
-detail   {{"contract": "<id>"}}  one award in full (end user, place, dates)
-decide   {{"verdict": "split|separate|unclear", "reason": "<one sentence>",
-          "quote": "<for split: words that appear in two or more of the
-                    group's titles or descriptions and show it is one need>"}}
-finish   {{}}                    stop without a verdict
-"""
-
-# the last call: decide now, no tools
-FINAL_SYSTEM = SYSTEM.split("Reply with ONE JSON")[0] + """\
-You have finished looking. Decide now from what is shown.
-
-Reply with ONE JSON object and nothing else:
-{"verdict": "split|separate|unclear", "reason": "<one sentence>",
- "quote": "<for split: words found in two or more of the group's titles>"}
-"""
-
-
 def _tools():
     """The tools as sent to the model."""
     from tools import llm
@@ -230,9 +189,13 @@ def _tools():
     ]
 
 
+# the numbers written into its prompt
+PROMPT_NUMBERS = {"limit": LIMIT, "window_days": WINDOW_DAYS}
+
 # the agent, as the engine runs it
 SPEC = agent_loop.Spec(
-    tag="split_agent", system=SYSTEM, final_system=FINAL_SYSTEM,
+    tag="split_agent", system=prompts.SPLIT_SYSTEM.format(**PROMPT_NUMBERS),
+    final_system=prompts.SPLIT_FINAL.format(**PROMPT_NUMBERS),
     tools=_tools, final_action="decide", final_keys=("verdict",),
     max_steps=MAX_STEPS, trace_widths=(160, 300))
 

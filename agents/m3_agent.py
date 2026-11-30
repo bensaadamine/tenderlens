@@ -20,7 +20,7 @@ import os
 import re
 import time
 
-from agents import agent_loop
+from agents import agent_loop, prompts
 from tools import paths
 
 # where every spelling decision is stored
@@ -158,39 +158,6 @@ def save_aliases(rows, path=None):
             w.writerow(r)
 
 
-# the agent's instructions
-SYSTEM = """You check Canadian government award notices. The same supplier
-is often written several ways, and different companies often share an
-address. For the WINNER below, decide for each candidate spelling whether it
-is the same company.
-
-Same company: legal-form or language variants ("Groupe Bell Horizon" /
-"Le Groupe Bell Horizon"), "Canada" added, a typo, an "operating as" name,
-a renamed company at the same address doing the same kind of work.
-Different: another business at the same address (an office tower, a
-plaza), a numbered company you cannot tie to the winner, a joint venture
-(never the same as one of its partners), a dealer of the winner's products.
-When unsure, say different: a wrong merge invents a pattern.
-
-Reply with ONE JSON object and nothing else:
-{"thought": "<one sentence>", "action": "<tool>", "args": {...}}
-
-Tools:
-variants  {"name": "..."}   other spellings near this name
-decide    {"same": ["..."], "different": ["..."], "reason": "<one sentence>"}
-          names exactly as shown; obvious ones in your first reply
-finish    {}                stop; undecided names stay apart
-"""
-
-# the last call: decide now, no tools
-FINAL_SYSTEM = SYSTEM.split("Reply with ONE JSON")[0] + """\
-You have finished looking. Decide now from what is shown.
-
-Reply with ONE JSON object and nothing else:
-{"same": ["..."], "different": ["..."], "reason": "<one sentence>"}
-"""
-
-
 def _tools():
     """The tools as sent to the model."""
     from tools import llm
@@ -272,7 +239,7 @@ def tools_for(index, winner, shown, accepted):
 
 # the agent, as the engine runs it
 SPEC = agent_loop.Spec(
-    tag="m3_agent", system=SYSTEM, final_system=FINAL_SYSTEM, tools=_tools,
+    tag="m3_agent", system=prompts.M3_SYSTEM, final_system=prompts.M3_FINAL, tools=_tools,
     final_action="decide", final_keys=("same", "different"),
     max_steps=MAX_STEPS, all_done="every candidate decided")
 

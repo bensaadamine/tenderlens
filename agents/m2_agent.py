@@ -22,7 +22,7 @@ from tools import documents
 from tools import names
 from tools import wikidata
 
-from agents import agent_loop
+from agents import agent_loop, prompts
 
 # the auditor's letters: only f becomes a finding
 LETTERS = {
@@ -197,55 +197,6 @@ def _in_order(parts, text):
     return True
 
 
-# the agent's instructions (word for word: the saved answers depend on them)
-SYSTEM = """You check public tenders for brand lock-in. Canadian trade
-agreements allow a tender to name a brand only if it also accepts an
-equivalent product. Rules found brand-like names in one tender; give each
-one exactly one letter:
-
-a  not a brand: the tender's own acronym, an ordinary word, a standard
-   (ANSI, CSA, ISO, SAE...), part of a web address, a date, a payment term
-   ("Net 30"), a material grade ("Hastelloy C-276"), a unit or abbreviation
-b  a bidder is speaking: the text is inside a bidder's question
-   (lines marked [bidder question])
-c  the buyer's own equipment: the bidder does NOT supply this product -
-   the purchase must fit, carry, transport, repair, upgrade, connect to,
-   be controlled by or be based on something the buyer already has or uses
-d  one of several brands listed as alternatives or for compatibility
-e  the tender accepts an equivalent for it: "or equivalent" near it, above
-   its table, or a general clause ("Products that are equivalent in form,
-   fit, function and quality ... will be considered")
-f  the bidder must SUPPLY this brand's product and no equivalent is
-   accepted
-
-Check before you answer: is this product what the tender BUYS (shown
-below), or something the purchase must work with? Read the sentences about
-equipment the buyer already has (shown below), read around the line, look at
-the equivalence sentences, search other mentions. Give "f" only when the
-bidder must supply that brand's product and no equivalent is accepted.
-
-Steps are few. Letter the obvious candidates in your FIRST reply (several at
-once), then investigate only the uncertain ones. On your last step you must
-classify: anything without a letter stays unresolved.
-
-Every verdict needs a quote copied exactly from the tender (a few words of
-the line that justifies the letter) and the document and line it is on.
-
-Reply with ONE JSON object and nothing else:
-{"thought": "<one sentence>", "action": "<tool>", "args": {...}}
-
-Tools:
-search       {"text": "..."}                 lines containing the text
-read         {"document": "...", "line": N}  the lines around line N
-equivalents  {}                              every sentence accepting an equivalent
-wikidata     {"name": "..."}                 is this name a company on Wikidata
-classify     {"verdicts": [{"id": N, "letter": "a".."f", "quote": "...",
-                            "document": "...", "line": N}]}
-             several candidates at once is fine; obvious ones first
-finish       {}                              stop; unlettered ones stay unresolved
-"""
-
-
 # tools whose repeated calls are refused
 LOOKUPS = ("search", "read", "equivalents", "wikidata")
 
@@ -308,19 +259,6 @@ def _tools():
         t("finish", "Stop; candidates without a letter stay unresolved."),
     ]
     return out
-
-
-# the last call: letter now, no tools
-FINAL_SYSTEM = SYSTEM.split("Check before you answer:")[0] + """You have finished investigating. Decide now from the lines already shown.
-Give "f" only if nothing shown accepts an equivalent for it and it is not the
-buyer's equipment.
-Every verdict needs a quote copied exactly from those lines and the document
-and line it is on. A candidate you cannot decide: leave it out.
-
-Reply with ONE JSON object and nothing else:
-{"verdicts": [{"id": N, "letter": "a".."f", "quote": "...",
-               "document": "...", "line": N}]}
-"""
 
 
 def tools_for(text, candidates, online=False):
@@ -400,7 +338,7 @@ def context(text, title=""):
 
 # the agent, as the engine runs it
 SPEC = agent_loop.Spec(
-    tag="m2_agent", system=SYSTEM, final_system=FINAL_SYSTEM, tools=_tools,
+    tag="m2_agent", system=prompts.M2_SYSTEM, final_system=prompts.M2_FINAL, tools=_tools,
     final_action="classify", final_keys=("verdicts",),
     keep_final=("verdicts",), max_steps=MAX_STEPS, max_tokens=3000,
     lookups=LOOKUPS, all_done="every candidate lettered",
