@@ -155,6 +155,29 @@ def main():
     check("a repeated search is not run again",
           any("already done at step 1" in t for t in out["trace"]))
 
+    # a look-up repeated twice is taken away from the model's menu
+    seen = []
+    replies = iter([{"action": "read", "args": {"document": DOC, "line": 2}}]
+                   * 4 + [{"action": "classify", "args": {"verdicts": [
+                       v(1, "f", "The engine must be a Honda GX390", 2)]}}])
+
+    def menu_ask(system, user, drop=()):
+        seen.append((list(drop), user))
+        return next(replies, {"action": "finish", "args": {}})
+    out = run(menu_ask, tmp)
+    check("a call repeated twice: that tool leaves the menu",
+          [d for d, _ in seen][:4] == [[], [], [], ["read"]]
+          and "No longer available, you repeated it: read" in seen[3][1])
+    check("asked anyway, it is refused without reading",
+          any("step 4: read" in t and "no longer available" in t
+              for t in out["trace"]))
+    check("then the agent goes on and decides",
+          [x["letter"] for x in out["verdicts"]] == ["f"])
+    check("a fake model without a menu still works (no 'drop')",
+          run(scripted(*[{"action": "read", "args": {"document": DOC,
+                                                     "line": 2}}] * 4),
+              tmp)["steps"] >= 4)
+
     out = run(scripted({"action": "repo_browser.classify", "args": {
         "verdicts": [v(2, "a", "Net 30 days", 3)]}}), tmp)
     check("a tool name with a prefix ('repo_browser.') is understood",

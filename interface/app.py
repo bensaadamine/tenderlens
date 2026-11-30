@@ -62,7 +62,10 @@ def command(name, mode="hybrid", groups=(), splits=True):
                 + ([] if agents else ["--rules-only"])
                 + ([] if splits else ["--no-splits"]))
     if name == "synth":
-        return ["eval", "synth", "--run"] + (["--agent"] if agents else [])
+        # rules only from the page: with the agents, 259 copies need about
+        # 1.4 million tokens, several days of free quota (measured
+        # 2026-11-29) - that measurement is run from the command line
+        return ["eval", "synth", "--run"]
     return None
 
 
@@ -770,9 +773,12 @@ def synth(run: str = ""):
     head = page_head(
         "Synthetic test",
         "Brands planted in copies of real tenders: how many are found, and "
-        "that legal ones raise no alarm.",
-        f"{picker}<button class='btn primary' onclick=\"run('synth')\">Run "
-        f"the test</button>")
+        "that legal ones raise no alarm. The button runs the rules only (free, "
+        "a few minutes). With the agents, all copies take several days of "
+        "quota: run part of them from the command line, e.g. <span "
+        "class=mono>eval synth --run --online --agent --variants A,G,D</span>.",
+        f"{picker}<button class='btn primary' onclick=\"run('synth','','',"
+        f"'rules')\">Run the test (rules only)</button>")
     body = (f"<pre class=report>{e(text)}</pre>" if text else
             "<div class='queue empty'>No run yet.</div>")
     return layout("Synthetic test", head, body, "synth")

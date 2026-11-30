@@ -26,7 +26,7 @@ Find, with a quoted line, a departure from the trade-agreement rule: *a specific
    | e | an equivalent is accepted |
    | **f** | **brand required, no equivalent → the only letter that becomes a finding** |
 
-   It runs a loop (LangGraph): **decide** (the LLM picks a tool) → **act** (the tool runs) → decide… until every candidate has a letter, it says `finish`, or 8 steps are used.
+   It runs a loop (LangGraph): **decide** (the LLM picks a tool) → **act** (the tool runs) → decide… until every candidate has a letter, it says `finish`, or 8 steps are used. A look-up repeated with the same arguments is answered "already done" once; repeated a second time, that tool is taken out of the agent's menu for the rest of the tender, so it must use another tool or decide (2026-11-29: on the Axis camera it had asked for the same line 5 times).
 3. **Level 2** compares numeric requirements with the same product group (8-digit code); it speaks only when an attribute has 8 comparable tenders. Dormant today (finds nothing usable); `--no-level2` skips it everywhere — no numbers extracted, no peers compared — and changes no route.
 
 ## Tools the agent chooses from
@@ -66,7 +66,7 @@ python -m tools.brands --tender cb-425-92729935 --offline          # rules only
 
 ## How it is checked
 - `python -m tests.test_m2_agent` — the agent's rules with a scripted fake model (no network).
-- `python tenderlens.py eval m2 [--agent --online] [--split tuning|holdout|sample]` — labelled names: tuning (`tests/m2_labels.csv`), held-out (`tests/m2_holdout.csv`), and a random sample of 102 real tenders over 6 families (`tests/m2_sample.csv`). Held-out with the agent (2026-11-24): 34 of 35 right, 7 of 7 lock-ins (2 names wait for a fresh answer). Sample: 2 real lock-ins in 102 tenders; the rules now raise one of them for the agent.
+- `python tenderlens.py eval m2 [--agent --online] [--split tuning|holdout|sample]` — labelled names: tuning (`tests/m2_labels.csv`), held-out (`tests/m2_holdout.csv`), and a random sample of 102 real tenders over 6 families (`tests/m2_sample.csv`). Held-out with the agent (online, 2026-11-29): 36 of 37 right, 8 of 8 lock-ins found, 1 false finding (Conviron: the buyer's own equipment, called a lock-in; the same miss as before). Sample: 2 real lock-ins in 102 tenders; the rules now raise one of them for the agent.
 - `python tenderlens.py eval synth --run [--online] [--agent]` — synthetic rigged tenders over 6 families: the brand is found in 83 of 148 rigged copies offline (77 online with Wikidata), 0 false alarms; brands Wikidata doesn't know need the agent. With the agent (3 copy types, quota-limited): 40 of 74 vs 36 for the rules, 0 false alarms, but 5 inserted brands wrongly cleared.
 - Real sample (102 tenders): the rules alone letter 12 of 164 names as labelled (most names are left to the agent); the agent on this sample is to be measured.
 

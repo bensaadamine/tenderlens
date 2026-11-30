@@ -21,9 +21,7 @@ and tools, and decides itself what to read next:
                 accepted
     SHOWN  before the first step, by code: what the tender buys (its title
            and documents) and every sentence about equipment the buyer
-           already has - measured 2026-11-04, the agent called "an existing
-           wind turbine generator previously procured by NRC" a lock-in
-           because it never looked for that sentence.
+           already has .
     TOOLS  search, read, equivalents, wikidata, classify, finish - called
            through the provider's native tool calling (llm.tool schemas); a
            plain JSON reply still works.
@@ -47,6 +45,8 @@ three agents.
 
 
 import collections
+import functools
+import inspect
 import json
 import re
 from typing import TypedDict
@@ -71,6 +71,8 @@ READ_RADIUS = 6        # lines either side for the read tool
 SEARCH_HITS = 8        # hits returned by the search tool
 QUOTE_WINDOW = 3       # look for the quote here first, then in the document
 OBS_CHARS = 1500       # longest observation kept in the prompt
+REPEATS_ALLOWED = 1    # the same call again once is answered "already done";
+                       # a second repeat takes that tool away for the tender
 HISTORY_KEPT = MAX_STEPS   # steps shown to the model: all of them (shown
                            # fewer, it forgot what it read and searched again)
 
@@ -284,6 +286,20 @@ finish       {}                              stop; unlettered ones stay unresolv
 """
 
 
+LOOKUPS = ("search", "read", "equivalents", "wikidata")
+
+
+def blocked(history):
+    """Tools taken away: a look-up the model repeated, same arguments, more
+    than REPEATS_ALLOWED times. Measured 2026-11-29 (Axis camera, 2510): the
+    model asked for the same line 5 times; told "already done", it went on."""
+    seen = collections.Counter(
+        (h["action"], json.dumps(h["args"], sort_keys=True))
+        for h in history if h["action"] in LOOKUPS)
+    return sorted({a for (a, _), n in seen.items()
+                   if n > REPEATS_ALLOWED + 1})
+
+
 def render(state):
     """The prompt for one decision: what is open and what was seen so far."""
     by_id = {c["id"]: c for c in state["candidates"]}
@@ -291,6 +307,10 @@ def render(state):
     out = [f"Tender {state['reference']}. Steps left: {left}."]
     if state.get("context"):
         out += ["", state["context"]]
+    gone = blocked(state["history"])
+    if gone:
+        out.append(f"No longer available, you repeated it: {', '.join(gone)}. "
+                   f"Use another tool or classify.")
     if left == 1:
         # Measured 2026-10-22: on Bendix the model spent all 8 steps reading
         # and never gave a letter. The last step is for deciding.
@@ -316,7 +336,7 @@ def render(state):
     return "\n".join(out)
 
 
-def _tools():
+def _tools(drop=()):
     from tools import llm
     t = llm.tool
     out = [
@@ -344,7 +364,7 @@ def _tools():
           ["verdicts"]),
         t("finish", "Stop; candidates without a letter stay unresolved."),
     ]
-    return out
+    return [x for x in out if x["name"] not in drop]
 
 
 # The last call has no tool menu at all. Measured 2026-10-22: with the menu,
@@ -366,9 +386,14 @@ def make_nodes(text, ask, online=False):
     """The graph's two nodes, bound to one tender's text and one model."""
 
     def one_reply(state, final=False):
-        """One model call -> (action, args, thought). Raises if no model."""
+        """One model call -> (action, args, thought). Raises if no model.
+        A tool taken away is left out of the model's menu."""
+        gone = blocked(state["history"])
+        call = (functools.partial(ask, drop=gone)
+                if gone and "drop" in inspect.signature(ask).parameters
+                else ask)
         reply = agent_loop.ask_model(
-            ask, FINAL_SYSTEM if final else SYSTEM, render(state))
+            call, FINAL_SYSTEM if final else SYSTEM, render(state))
         if "action" not in reply and "verdicts" in reply:  # the final call
             reply = {"action": "classify",
                      "args": {"verdicts": reply["verdicts"]}}
@@ -398,8 +423,11 @@ def make_nodes(text, ask, online=False):
         done = False
         same = [p["step"] for p in state["history"][:-1]
                 if p["action"] == action and p["args"] == args
-                and action in ("search", "read", "equivalents", "wikidata")]
-        if same:
+                and action in LOOKUPS]
+        if action in blocked(state["history"][:-1]):
+            obs = (f"error: '{action}' is no longer available - you repeated "
+                   f"it. Use another tool or classify.")
+        elif same:
             obs = (f"already done at step {same[0]} - same result as there. "
                    f"Do not repeat: classify with what you know.")
         elif action == "search":
@@ -505,8 +533,9 @@ def classify_tender(reference, candidates, ask=None, online=False,
         call = llm.json_asker(models, strong=True, max_tokens=3000,
                               tag="m2_agent")
         # native tools on investigating steps; the final call has none
-        ask = lambda system, user: call(
-            system, user, tools=None if system == FINAL_SYSTEM else _tools())
+        ask = lambda system, user, drop=(): call(
+            system, user,
+            tools=None if system == FINAL_SYSTEM else _tools(drop))
     cands = [dict(c, id=i + 1) for i, c in enumerate(candidates)]
     if not cands:
         return {"verdicts": [], "unresolved": [], "steps": 0,
