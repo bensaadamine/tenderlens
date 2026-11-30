@@ -57,7 +57,7 @@ Find, with a quoted line, a departure from the trade-agreement rule: *a specific
 
 ## Run it alone
 ```bash
-python -m agents.m2_spec_auditor --tender cb-425-92729935 --online --agent
+python tenderlens.py tender cb-425-92729935 --online --agent
 python -m tools.brands --tender cb-425-92729935 --offline          # rules only
 ```
 

@@ -13,6 +13,7 @@ retry otherwise); no model -> the passages found are shown instead.
 """
 
 import argparse
+import os
 import sys
 
 from tools import law_index, names
@@ -170,28 +171,18 @@ def ask_rules(question, index=None, ask=None, model=True, cache_only=False,
 
 def main():
     """The command: ask one question."""
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser()
     ap.add_argument("question", nargs="+")
-    ap.add_argument("--search-only", action="store_true",
-                    help="no model: the passages the search finds")
+    ap.add_argument("--search-only", action="store_true")
     a = ap.parse_args()
-    import os
     r = ask_rules(" ".join(a.question), model=not a.search_only,
                   cache_only=os.environ.get("TENDERLENS_OFFLINE") == "1")
-    if r["answer"]:
-        print(r["answer"], "\n")
-        for c in r["citations"]:
-            print(f"  “{c['quote']}”\n    {c['title']}"
-                  f"{' - ' + c['section'] if c['section'] else ''}")
-    elif r["not_found"]:
-        print("The texts do not answer this:", r["not_found"])
-    else:
-        print(f"({r['stop_reason']}) Passages that match:\n")
+    print(r["answer"] or r["not_found"] or r["stop_reason"], "\n")
+    for c in r["citations"]:
+        print(f"  \"{c['quote']}\"  ({c['title']} {c['section'] or ''})")
+    if not r["answer"]:
         for p in r["passages"]:
-            print(f"[{p['id']}] {p['title']} - {p['section']}\n"
-                  f"  {p['text'][:300]}\n")
-    for t in r["trace"]:
-        print("  " + t)
+            print(f"  [{p['id']}] {p['title']} - {p['section']}")
     return 0
 
 

@@ -12,13 +12,11 @@ finding, never makes one. With the agent, the winner's other spellings
 """
 
 
-import argparse
 import collections
-import json
 
 from agents.evidence import Evidence, Finding
 from tools.awards import (C_SOL_TENDER, C_UNSPSC_TENDER, find_award,
-                          first_unspsc4, load_graph, norm_sol)
+                          first_unspsc4, norm_sol)
 
 
 # a recurring winner gets at least this share of the buyer's awards...
@@ -175,18 +173,3 @@ def _agent_aliases(sup, graph, trace, only=None, on_outage="stop"):
                  + ("; ".join(out["same"]) or "none"))
     trace.extend("  M3 agent " + t for t in out.get("trace", []))
     return out["same"]
-
-
-def main():
-    """The command: M3 alone on one tender."""
-    ap = argparse.ArgumentParser(description="M3 on one tender")
-    ap.add_argument("--tender", required=True)
-    a = ap.parse_args()
-    from agents import m1_screener
-    notices = m1_screener.load_notices()
-    print(json.dumps(investigate(a.tender, notices.get(a.tender),
-                                 load_graph()), indent=2, default=str))
-
-
-if __name__ == "__main__":
-    main()

@@ -9,8 +9,6 @@ leaves with its quoted line, checked against the document.
 """
 
 
-import argparse
-import json
 
 from agents.evidence import Evidence, Finding
 from tools import names
@@ -262,32 +260,3 @@ def agent_status(agent, trace):
         if t.startswith("--agent asked but no LLM key"):
             return "did not run: no LLM key"
     return "ran (rules cleared everything)"
-
-
-def main():
-    """The command: M2 alone on one tender."""
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--tender", required=True)
-    ap.add_argument("--online", action="store_true")
-    ap.add_argument("--agent", action="store_true",
-                    help="let the M2 agent letter the brand candidates")
-    ap.add_argument("--json", action="store_true")
-    a = ap.parse_args()
-    res = audit(a.tender, online=a.online, agent=a.agent)
-    if a.json:
-        print(json.dumps(res, indent=2, default=str))
-        return
-    print(f"\n{res['reference']}  readable={res['readable']}")
-    for t in res["trace"]:
-        print(f"  . {t}")
-    for f in res["findings"]:
-        print(f"\n  [L{f['level']} {f['confidence']}] {f['claim']}")
-        s = f["source"] or {}
-        if s.get("file"):
-            print(f"      {s['file']}")
-        if s.get("line"):
-            print(f"      \"{str(s['line'])[:110]}\"")
-
-
-if __name__ == "__main__":
-    main()

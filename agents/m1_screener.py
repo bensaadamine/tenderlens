@@ -3,11 +3,9 @@ M1 - NOTICE RULES. What the notice itself says about one tender: an
 advance award notice, a limited-tendering procedure, a bidding window short
 for its own method, no trade agreement. Signals only rank a case (M4).
 """
-import argparse
 import collections
 import csv
 import io
-import json
 import os
 import re
 import statistics
@@ -209,86 +207,3 @@ def screen(reference, notices=None, wstats=None, text_dir=None):
         "strong": len(strong), "weak": len(weak),
         "signals": signals,
     }
-
-
-def screen_all(notices=None, only_unspsc4=None, only_with_docs=False,
-               text_dir=TEXT_DIR):
-    """Every tender of a family, screened, strongest signals first."""
-    notices = load_notices() if notices is None else notices
-    wstats = method_windows(notices)
-    out = []
-    for ref, row in notices.items():
-        if only_unspsc4:
-            code = ""
-            for t in re.split(r"[\r\n,;|\s]+", row.get(C_UNSPSC) or ""):
-                dd = re.sub(r"\D", "", t)
-                if len(dd) >= 4:
-                    code = dd
-                    break
-            if code[:4] != only_unspsc4:
-                continue
-        res = screen(ref, notices, wstats, text_dir)
-        if only_with_docs and not res.get("documents"):
-            continue
-        out.append(res)
-    out.sort(key=lambda r: (-r["strong"], -r["weak"]))
-    return out
-
-
-def main():
-    """The command: one tender, or a whole family."""
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--tender")
-    ap.add_argument("--all", action="store_true")
-    ap.add_argument("--group", help="restrict --all to a UNSPSC-4 group")
-    ap.add_argument("--with-docs", action="store_true",
-                    help="only tenders whose documents we actually have")
-    ap.add_argument("--tenders", default=TENDERS)
-    ap.add_argument("--limit", type=int, default=25)
-    ap.add_argument("--json", action="store_true")
-    args = ap.parse_args()
-
-    notices = load_notices(args.tenders)
-
-    if args.all:
-        q = screen_all(notices, args.group, args.with_docs)
-        if args.json:
-            print(json.dumps(q[:args.limit], indent=2))
-            return
-        with_sig = sum(1 for r in q if r["strong"] or r["weak"])
-        print(f"\nscreened {len(q):,} notices"
-              + (f" in UNSPSC-4 {args.group}" if args.group else "")
-              + f": {with_sig:,} with a signal")
-        print(f"\n{'strong weak':12} {'docs':>4}  tender                 signals")
-        print("-" * 78)
-        for r in q[:args.limit]:
-            sig = ",".join(s["signal"] for s in r["signals"]
-                           if s["weight"] != "info")
-            print(f"{r['strong']:6} {r['weak']:4} {r['documents']:5d}  "
-                  f"{r['reference']:22} {sig[:34]}")
-        return
-
-    if not args.tender:
-        ap.error("--tender or --all")
-    res = screen(args.tender, notices)
-    if args.json:
-        print(json.dumps(res, indent=2))
-        return
-    if res.get("error"):
-        print(res["error"])
-        return
-    print(f"\n{res['reference']}")
-    print(f"  {res['title']}")
-    print(f"  {res['entity']}")
-    print(f"  {res['method']}  |  published {res['published']}  |  "
-          f"window {res['window_days']} d  |  {res['documents']} document(s)\n")
-    if not res["signals"]:
-        print("  no signal on the notice.")
-    for s in res["signals"]:
-        print(f"  [{s['weight']:6}] {s['signal']}")
-        print(f"           {s['why']}")
-        print(f"           evidence: {s['evidence']}\n")
-
-
-if __name__ == "__main__":
-    main()

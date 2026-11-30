@@ -360,6 +360,9 @@ def run(families=None, agent=False, redo=False):
     with io.open(os.path.join(out_dir, "groups.json"), "w",
                  encoding="utf-8") as f:
         json.dump(rows, f, ensure_ascii=False, indent=1)
+    with io.open(os.path.join(out_dir, "summary.txt"), "w",
+                 encoding="utf-8") as f:
+        f.write(summary(rows) + "\n")
     return rows, out_dir
 
 
@@ -376,27 +379,19 @@ def summary(rows):
 
 def main():
     """The command."""
-    ap = argparse.ArgumentParser(description="split purchases")
-    ap.add_argument("--families", default="",
-                    help="comma-separated UNSPSC-4 families (default: all)")
-    ap.add_argument("--agent", action="store_true",
-                    help="the agent judges the groups not judged yet")
-    ap.add_argument("--redo", action="store_true",
-                    help="with --agent: ask again on every group")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--families", default="")
+    ap.add_argument("--agent", action="store_true")
+    ap.add_argument("--redo", action="store_true")
     a = ap.parse_args()
     fams = {f.strip() for f in a.families.split(",") if f.strip()} or None
     rows, out_dir = run(fams, a.agent, a.redo)
-    text = summary(rows)
-    print(text)
-    with io.open(os.path.join(out_dir, "summary.txt"), "w",
-                 encoding="utf-8") as f:
-        f.write(text + "\n")
+    print(summary(rows))
     waiting = sum(1 for r in rows if not r["auditor"]
                   and "split" in (r["agent"] or r["rule"], r["rule"]))
-    no_model = sum(1 for r in rows if r["stop"].startswith(
-        "model unavailable") and not r["agent"])
+    no_model = sum(1 for r in rows if not r["agent"]
+                   and r["stop"].startswith("model unavailable"))
     print(f"\n@@ splits {len(rows)} {waiting} {no_model}")
-    print(f"-> {out_dir}")
     return 0
 
 

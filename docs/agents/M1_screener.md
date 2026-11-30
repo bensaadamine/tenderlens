@@ -36,8 +36,7 @@ Each signal links, on the case page, to its rule of law: limited tendering to th
 
 ## Run it alone
 ```bash
-python -m agents.m1_screener --tender cb-425-92729935
-python -m agents.m1_screener --all --group 2510 --limit 25
+python tenderlens.py tender cb-425-92729935
 ```
 
 ## Rules it must keep
