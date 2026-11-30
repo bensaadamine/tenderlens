@@ -1,8 +1,10 @@
 """
 M2 SPEC AUDITOR - is a brand required without "or equivalent" in ONE
-tender? The rules (tools/brands.py) find the names and settle the clear
-ones; the M2 agent (agents/m2_agent.py) letters the rest. Each finding
-leaves with its quoted line, checked against the document.
+tender? The rules (tools/brands.py) find the names and clear those the text
+accepts an equivalent for; the local model (Gemma, on this computer) letters
+the rest; the M2 agent (agents/m2_agent.py) checks its findings and the
+names it left open. Each finding leaves with its quoted line, checked
+against the document.
 
     from agents.m2_spec_auditor import audit
     audit("cb-258-72766150", online=True, agent=True)
@@ -12,13 +14,31 @@ leaves with its quoted line, checked against the document.
 
 from agents.evidence import Evidence, Finding
 from tools import names
-from agents import m2_agent
+from agents import m2_agent, prompts
 from tools import brands
 from tools import documents
+from tools import llm, local_llm
 
 
-# rule clearances the agent checks again (makes recognised by shape)
-AGENT_RECHECK = {"OK_MAKE_LIST"}
+# The local model's answer: one letter per candidate (Ollama holds it to this).
+LOCAL_SCHEMA = {
+    "type": "object", "required": ["verdicts"],
+    "properties": {"verdicts": {"type": "array", "items": {
+        "type": "object", "required": ["id", "letter", "why"],
+        "properties": {
+            "id": {"type": "integer"},
+            "letter": {"type": "string",
+                       "enum": ["a", "b", "c", "d", "e", "f", "unsure"]},
+            "why": {"type": "string"}}}}}}
+
+# Candidates per local-model call: keeps the prompt within its context.
+LOCAL_BATCH = 8
+
+# Lines shown before and after a candidate's line.
+LOCAL_BEFORE, LOCAL_AFTER = 3, 2
+
+# Room for the local model's reasoning and its answer (1,200 cut answers short).
+LOCAL_ROOM = 4000
 
 
 class AgentUnavailable(RuntimeError):
@@ -50,15 +70,16 @@ def audit(reference, online=False, agent=False, title="", on_outage="stop"):
 
 def run_level1(reference, online=False, agent=False, trace=None, title="",
                on_outage="stop", agent_only=None):
-    """The rules on one tender, then the agent on what they left open."""
+    """The rules on one tender, the local model on what they leave open,
+    then the agent on its findings and what it leaves open."""
     trace = [] if trace is None else trace
-    l1 = brands.brands_without_equivalent(reference, offline=not online)
-    trace.append(f"level 1 ({'online' if online else 'offline'}): "
-                 f"{len(l1.get('findings', []))} finding(s), "
-                 f"{len(l1.get('unresolved', []))} unresolved")
+    l1 = brands.brands_without_equivalent(reference)
+    trace.append(f"rules: {len(l1.get('ok', []))} name(s) cleared by the "
+                 f"text, {len(l1.get('unresolved', []))} left open")
+    l1 = local_pass(reference, l1, title, trace)
     if l1.get("unresolved") and not agent:
-        trace.append("unresolved names left as unresolved - neither a "
-                     "finding nor a clearance (--online, --agent resolve)")
+        trace.append("names left open stay open - neither a finding nor a "
+                     "clearance (--agent resolves them)")
     if agent:
         if _llm_available():
             l1 = _agent_pass(reference, l1, online, trace, title,
@@ -71,11 +92,72 @@ def run_level1(reference, online=False, agent=False, trace=None, title="",
     return l1
 
 
+def local_prompt(text, title, batch):
+    """What the tender buys, then each candidate with the lines around it."""
+    parts = [m2_agent.context(text, title), "", "Candidates:"]
+    for c in batch:
+        doc, n = c["document"], c["line_no"]
+        lines = text.docs[doc]
+        parts.append(f"\nid {c['id']}: \"{c['brand']}\" - {doc} line {n}")
+        for i in range(max(1, n - LOCAL_BEFORE),
+                       min(len(lines), n + LOCAL_AFTER) + 1):
+            parts.append(f" {'>' if i == n else ' '}{i}{text._tag(doc, i - 1)}"
+                         f": {m2_agent._squash(lines[i - 1])[:200]}")
+    return "\n".join(parts)
+
+
+def local_pass(reference, l1, title, trace):
+    """The local model letters the names the rules left open: a drops a
+    name, b-e clear it, f makes a finding, the rest stays open."""
+    rows = l1.get("unresolved", [])
+    if not rows:
+        return l1
+    text = m2_agent.TenderText(reference)
+    letters = {}
+    try:
+        for i in range(0, len(rows), LOCAL_BATCH):
+            batch = rows[i:i + LOCAL_BATCH]
+            reply = local_llm.ask_json(
+                prompts.M2_LOCAL, local_prompt(text, title, batch),
+                cache_only=llm.offline(), schema=LOCAL_SCHEMA,
+                num_predict=LOCAL_ROOM)
+            ids = {r["id"] for r in batch}
+            letters.update({v.get("id"): v.get("letter")
+                            for v in reply.get("verdicts", [])
+                            if v.get("id") in ids})
+    except local_llm.Unavailable as e:
+        trace.append(f"local model: {e} - names left open for the M2 agent")
+    findings, ok, dropped, unresolved = [], [], [], []
+    for r in rows:
+        x = letters.get(r["id"])
+        if x not in m2_agent.LETTERS:
+            unresolved.append(dict(r, decided_by="the local model could not "
+                                                 "decide" if x else
+                                   "no answer from the local model"))
+            continue
+        said = f"the local model: {m2_agent.LETTERS[x]}"
+        if x == "a":
+            dropped.append({"brand": r["brand"], "letter": "a",
+                            "decided_by": said})
+        elif x == "f":
+            findings.append(dict(r, status="BRAND_WITHOUT_EQUIVALENT",
+                                 local_letter="f", decided_by=said))
+        else:
+            ok.append(dict(r, status=f"LOCAL_{x.upper()}", local_letter=x,
+                           decided_by=said))
+    trace.append(f"local model ({local_llm.model()}): {len(rows)} name(s) "
+                 f"-> {len(findings)} finding(s), {len(dropped)} not a "
+                 f"brand, {len(ok)} cleared, {len(unresolved)} left open")
+    return dict(l1, findings=l1.get("findings", []) + findings,
+                ok=l1.get("ok", []) + ok, unresolved=unresolved,
+                dropped=l1.get("dropped", []) + dropped)
+
+
 def _agent_pass(reference, l1, online, trace, title="", on_outage="stop",
                 agent_only=None):
-    """Let the M2 agent letter what the rules found or left open."""
-    recheck = [o for o in l1.get("ok", []) if o.get("status") in AGENT_RECHECK]
-    rows = l1.get("findings", []) + l1.get("unresolved", []) + recheck
+    """Let the M2 agent letter the local model's findings and what it left
+    open."""
+    rows = l1.get("findings", []) + l1.get("unresolved", [])
     held = []
     if agent_only is not None:
         held = [r for r in rows if not agent_only(reference, r["brand"])]
@@ -94,8 +176,7 @@ def _agent_pass(reference, l1, online, trace, title="", on_outage="stop",
         trace.append(f"agent could not start ({out['stop_reason']}) - "
                      f"rules' result kept")
         return l1
-    findings, ok, unresolved = [], [o for o in l1.get("ok", [])
-                                    if o not in recheck], []
+    findings, ok, unresolved = [], list(l1.get("ok", [])), []
     lettered = {v["id"]: v for v in out["verdicts"]}
     for i, r in enumerate(rows, 1):
         v = lettered.get(i)
@@ -123,8 +204,7 @@ def _agent_pass(reference, l1, online, trace, title="", on_outage="stop",
                  f"{len(unresolved)} unresolved")
     trace.extend("  agent " + t for t in out["trace"])
     for r in held:
-        (findings if r in l1.get("findings", []) else
-         ok if r in recheck else unresolved).append(r)
+        (findings if r in l1.get("findings", []) else unresolved).append(r)
     return dict(l1, findings=findings, ok=ok, unresolved=unresolved,
                 agent={k: out.get(k) for k in ("steps", "stop_reason",
                                                "engine", "models")})

@@ -296,31 +296,31 @@ def main():
               ("Bendix", "finding"), ("RFSA", "dropped")]
           and all(n["decided_by"] for n in names))
 
-    from tools import brands
-    approved = ["The Order identifies six containers as Approved Containers",
-                "as follows:", "", "  (a) Vacutainer\u00ae XF947;", "",
-                "(b) BD Vacutainer\u2122 367001;", "(c) Tri-Tech Inc. TUG10;",
-                "(d) TRITECHFORENSICS TUG10.", "", "2.2", "One holder."]
-    check("an item of a list of approved products naming 2+ makes, "
-          "markers (a) a)",
-          brands._in_approved_list(approved, 4)
-          and brands._in_approved_list(approved, 8)
-          and brands._in_approved_list([l.replace("(", "") for l in approved],
-                                       6))
-    required = ["The following items are required:", "(a) Dell P2422H;",
-                "(b) Logitech M705;", "(c) HP M404;"]
-    check("a list of required items is not a choice",
-          not brands._in_approved_list(required, 2))
-    check("an approved list of settings is not a list of makes",
-          not brands._in_approved_list(["compatible with approved operating "
-                                    "systems:", "Windows", "",
-                                    "\u2022  All environments: Windows 11 "
-                                    "23H2", "\u2022  Security updates are "
-                                    "centrally deployed"], 4))
-    check("an approved list of one make is still that make",
-          not brands._in_approved_list(["Approved containers:",
-                                    "(a) Vacutainer XF947;",
-                                    "(b) Vacutainer 367001;"], 2))
+    # ---- M2: the local model's letters settle the names the rules left open
+    from tools import local_llm
+    rows = [{"id": i, "brand": b, "document": "d.txt", "line_no": 1,
+             "evidence": b} for i, b in enumerate(
+                 ["Suite", "Conviron", "Axis", "Ford", "Mystery"], 1)]
+    real_ask, real_text = local_llm.ask_json, m2s.m2_agent.TenderText
+    local_llm.ask_json = lambda *a, **k: {"verdicts": [
+        {"id": 1, "letter": "a"}, {"id": 2, "letter": "c"},
+        {"id": 3, "letter": "f"}, {"id": 4, "letter": "unsure"},
+        {"id": 9, "letter": "f"}]}
+    m2s.m2_agent.TenderText = lambda ref: type(
+        "T", (), {"docs": {"d.txt": ["x"]}, "owned": lambda self: "",
+                  "_tag": lambda self, d, i: ""})()
+    try:
+        l1 = m2s.local_pass("ref", {"ok": [], "findings": [],
+                                    "unresolved": rows, "dropped": []}, "", [])
+    finally:
+        local_llm.ask_json, m2s.m2_agent.TenderText = real_ask, real_text
+    check("local model: a drops, c clears, f finds, the rest stays open",
+          [r["brand"] for r in l1["dropped"]] == ["Suite"]
+          and [r["brand"] for r in l1["ok"]] == ["Conviron"]
+          and [r["brand"] for r in l1["findings"]] == ["Axis"]
+          and [r["brand"] for r in l1["unresolved"]] == ["Ford", "Mystery"]
+          and all(r["decided_by"] for r in l1["ok"] + l1["findings"]
+                  + l1["unresolved"] + l1["dropped"]))
 
     print(f"\n{FAILS} failure(s)")
     sys.exit(1 if FAILS else 0)

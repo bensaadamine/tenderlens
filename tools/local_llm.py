@@ -94,23 +94,29 @@ def _chat(body):
         return json.load(r)
 
 
-def ask_json(system, user, cache_only=False, num_ctx=8192, schema=None):
+def ask_json(system, user, cache_only=False, num_ctx=8192, schema=None,
+             think=None, num_predict=None):
     """One question -> the model's JSON answer as a dict ({} if it is not
-    JSON). schema: a JSON schema the answer must follow (else any JSON).
-    Raises Unavailable."""
+    JSON, never cached). schema: a JSON schema the answer must follow (else
+    any JSON); think=False: no reasoning before the answer; num_predict: room
+    for the reasoning and the answer. Raises Unavailable."""
     cache = _load()
-    k = _key(system, user)
-    if k in cache:
+    k = _key(system, user) + ("" if think is None else f"|think={think}")
+    if k in cache and (cache[k] or cache_only):
         return cache[k]
     if cache_only:
         raise Unavailable("not in the cache (replay)")
     body = {"model": model(), "stream": False, "format": schema or "json",
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": user}]}
+    if think is not None:
+        body["think"] = think
     data = None
     for opts in (OPTIONS, RETRY):
         try:
-            data = _chat(dict(body, options=dict(opts, num_ctx=num_ctx)))
+            room = {"num_predict": num_predict} if num_predict else {}
+            data = _chat(dict(body, options=dict(opts, num_ctx=num_ctx,
+                                                 **room)))
             break
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:200]
@@ -129,8 +135,9 @@ def ask_json(system, user, cache_only=False, num_ctx=8192, schema=None):
         reply = {}
     if not isinstance(reply, dict):
         reply = {}
-    cache[k] = reply
-    _save(cache)
+    if reply:
+        cache[k] = reply
+        _save(cache)
     return reply
 
 

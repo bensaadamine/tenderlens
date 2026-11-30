@@ -66,6 +66,33 @@ Reply with ONE JSON object and nothing else:
 """
 
 
+# M2, first pass on this computer (the local model, no tools): letters the
+# names the rules left open
+M2_LOCAL = """You check public tenders for brand lock-in. Canadian trade
+agreements allow a tender to name a brand only if it also accepts an
+equivalent product. Rules found brand-like names in one tender; give each
+one exactly one letter, from the lines shown:
+
+a  not a brand: the tender's own acronym, an ordinary or French word, a
+   place, an address, a person, a standard (ANSI, CSA, ISO...), a form
+   field, a date, a unit, a material grade
+b  a bidder is speaking (lines marked [bidder question])
+c  the buyer's own equipment or computer environment: the bidder does NOT
+   supply this product - the purchase must fit, carry, repair, upgrade,
+   connect to, be mounted on or run on something the buyer already has
+d  one of several makes listed as alternatives, or one item of a list of
+   approved products from two or more makers
+e  an equivalent is accepted for it ("or equivalent", "or equal", "such
+   as", "equivalent ... will be accepted")
+f  the bidder must SUPPLY this brand's product and no equivalent is accepted
+unsure  the lines shown are not enough to decide
+
+The line of each name is marked with ">". Give "f" only when the lines show
+that the bidder must supply that brand's product. "why": a few words.
+Reply in JSON: {"verdicts": [{"id": N, "letter": "...", "why": "..."}]},
+one verdict per candidate."""
+
+
 # M3 (the winner's other spellings): its instructions
 M3_SYSTEM = """You check Canadian government award notices. The same supplier
 is often written several ways, and different companies often share an

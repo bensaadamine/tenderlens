@@ -51,7 +51,6 @@ import time
 
 from agents import m2_spec_auditor
 
-from tools import brands
 from tools import llm
 from tools import documents
 from tools import paths
@@ -73,10 +72,6 @@ SAMPLE_SEED = 20261101
 # What a rule clearance means in the auditor's grid.
 STATUS_LETTER = {
     "OK": "e", "OK_EQUIV_PRODUCTS_CLAUSE": "e", "OK_BLANKET_CLAUSE": "e",
-    "OK_PDF_ORDER": "e", "OK_BUYER_EQUIPMENT": "c", "OK_MAKE_LIST": "d",
-    "OK_APPROVED_LIST": "d",
-    "OK_PLATFORM": "c",
-    "OK_LLM_CLEARED": "cleared by the LLM judge",
 }
 
 
@@ -93,12 +88,14 @@ def letter_for(l1, name):
             return "f"
     for r in l1.get("ok", []):
         if same(r):
-            if r.get("agent_letter"):
-                return r["agent_letter"]
-            return STATUS_LETTER.get(r.get("status"), r.get("status"))
+            return (r.get("agent_letter") or r.get("local_letter")
+                    or STATUS_LETTER.get(r.get("status"), r.get("status")))
     for r in l1.get("unresolved", []):
         if same(r):
             return "unresolved"
+    for r in l1.get("dropped", []):
+        if same(r):
+            return r.get("letter") or "dropped"
     return "not a candidate"
 
 
@@ -273,8 +270,7 @@ def sample(a):
     for r in cand:
         key = (r["reference"], r["name"].lower())
         if (not r["name"] or key in seen or key in have
-                or r["reference"] in tuned_refs
-                or brands.is_platform(r["name"])):  # tuned on: Windows...
+                or r["reference"] in tuned_refs):
             continue
         # one brand written several ways in one tender ("FormLabs Form",
         # "Formlabs") is one case, not three
@@ -360,12 +356,10 @@ def main():
             return any(k in n or n in k for k in wanted.get(ref, ()))
     else:
         only = None
-    titles = {}
-    if a.agent:                     # what each tender buys, shown to the agent
-        from agents import m1_screener
-        notices = m1_screener.load_notices()
-        titles = {r: (notices.get(r) or {}).get(m1_screener.C_TITLE, "")
-                  for r in by_ref}
+    from agents import m1_screener
+    notices = m1_screener.load_notices()
+    titles = {r: (notices.get(r) or {}).get(m1_screener.C_TITLE, "")
+              for r in by_ref}
     mode = ("agent" if a.agent else "rules") + ("-online" if a.online else "")
     out_dir, stamp = run_dir(mode, bool(a.only or a.limit
                                         or a.split != "all"))

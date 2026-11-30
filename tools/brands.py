@@ -1,23 +1,16 @@
 """
-BRANDS - level 1 for ONE tender: brand names the specification requires
-without accepting an equivalent (CFTA art. 509).
-
-Three steps: find candidates (regex), check them on Wikidata, clear the ones
-the text allows. Result: findings, ok, unresolved (for the agent), dropped.
-
-    python -m tools.brands --tender <ref> [--offline]
+BRANDS - the rules of level 1 for ONE tender: the brand-like names in the
+requirements (CFTA art. 509), and those the text itself clears because it
+accepts an equivalent. The names left open are lettered by the local model,
+then the M2 agent (agents/m2_spec_auditor.py).
 """
 
 
-import sys
-import argparse
-import json
 import re
 import string
 
 from tools.documents import (amendment_view, is_amendment, question_mask,
                        requirement_view, tender_documents)
-from tools.wikidata import load_cache, verify_brand
 
 
 # One or two capitalised words: a possible brand name.
@@ -233,17 +226,8 @@ def _plausible(term):
         return False
     return True
 
-# Lists of makes ("Chevrolet ... / Ford ... / Dodge ..."): a choice, not a lock-in.
-MAKE_LIST_MIN = 3       # distinct makes on list-shaped lines
-MAKE_LIST_WINDOW = 6    # lines either side
 # A standards body and a slash before the name: "ANSI/SAIA A92.2".
 RE_STD_PREFIX = re.compile(r"\b[A-Z]{2,6}\s*/\s*$")
-# A short list line opening with a name.
-RE_LIST_LINE = re.compile(
-    r"^\s*(?:\d+[.)]\s*|[-*•]\s*)?([A-Z][A-Za-z\-]{2,})\s+\S")
-# A number with a unit: a measurement line, not a list of makes.
-RE_UNIT_AFTER_NUM = re.compile(
-    r"\d\s*(?:kg|lbs?|mm|cm|in\b|m\b|l\b|km|kw|hp|v\b|a\b|%|°)", re.I)
 
 
 # A strong model code: letters AND digits ("GX390").
@@ -417,237 +401,61 @@ def _evidence_rank(occ):
     return score
 
 
-# Approved-products lists: items marked (a), 1., bullets...
-RE_ENUM_LINE = re.compile(
-    r"^\s*(?:\(?[a-z]\)|\(?[ivx]{1,4}\)|\(?\d{1,2}[.)]|[-*\u2022])\s+(\S.*)$")
-# The list's introduction: approved, acceptable, one of the following.
-RE_APPROVED_INTRO = re.compile(
-    r"\b(?:approved|acceptable|accepted|qualified|any(?: one)? of the "
-    r"following|one of the following)\b", re.I)
-# An item's first word: its make.
-RE_MAKE_WORD = re.compile(r"[A-Za-z][A-Za-z\-]+")
-# An item names a product: a model code or ™/®.
-RE_ITEM_PRODUCT = re.compile(
-    r"\b(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z\d]{2,}\b|\b\d{3,}\b|[\u00ae\u2122]")
-APPROVED_LIST_MIN = 2   # distinct makes
-INTRO_LINES = 3         # non-blank lines above the first item
-
-
-def _in_approved_list(lines, line_no):
-    """Is this line in a list of approved products naming 2+ makes?"""
-    i = line_no - 1
-    if not (0 <= i < len(lines)) or not RE_ENUM_LINE.match(lines[i]):
-        return False
-    first = last = i                       # the list: items and blank lines
-    while first > 0 and (RE_ENUM_LINE.match(lines[first - 1])
-                         or not lines[first - 1].strip()):
-        first -= 1
-    while last + 1 < len(lines) and (RE_ENUM_LINE.match(lines[last + 1])
-                                     or not lines[last + 1].strip()):
-        last += 1
-    makes = set()
-    for line in lines[first:last + 1]:
-        m = RE_ENUM_LINE.match(line)
-        if not m or not RE_ITEM_PRODUCT.search(m.group(1)):
-            continue
-        w = RE_MAKE_WORD.search(m.group(1))
-        if w:
-            makes.add(w.group(0).lower())
-    intro = [l for l in lines[max(0, first - 12):first] if l.strip()]
-    return (len(makes) >= APPROVED_LIST_MIN
-            and bool(RE_APPROVED_INTRO.search(" ".join(intro[-INTRO_LINES:]))))
-
-
-def _in_make_list(lines, line_no):
-    """Is this line in a list of 3+ makes ("Chevrolet / Ford / Dodge")?"""
-    i = line_no - 1
-    lo, hi = max(0, i - MAKE_LIST_WINDOW), min(len(lines), i + MAKE_LIST_WINDOW + 1)
-    makes = set()
-    for line in lines[lo:hi]:
-        m = RE_LIST_LINE.match(line)
-        if not m or "/" not in line or len(line.split()) > 8:
-            continue
-        if RE_UNIT_AFTER_NUM.search(line):
-            continue
-        makes.add(m.group(1).lower())
-    mine = RE_LIST_LINE.match(lines[i]) if i < len(lines) else None
-    return bool(mine) and len(makes) >= MAKE_LIST_MIN
-
-
-# Operating systems and browsers: the buyer's computer, not a lock-in.
-PLATFORM_NAMES = ("windows", "microsoft windows", "macos", "mac os", "os x",
-                  "linux", "ubuntu", "red hat", "rhel", "unix", "ios",
-                  "android", "chrome os", "chromeos", "internet explorer",
-                  "microsoft edge")
-
-
-def is_platform(name):
-    """Is this name an operating system or a browser?"""
-    n = _norm(name).lower()
-    return any(n == p or n.startswith(p + " ") for p in PLATFORM_NAMES)
-
-
-# Small words skipped when matching an acronym to its words.
-_SMALL = ("for", "of", "and", "the", "de", "du", "des", "et", "la", "le")
-# An acronym the tender spells out: "Request for Supply Arrangement (RFSA)".
-RE_DEFINED = re.compile(
-    r"((?:[A-Z][\w'\u2019-]*\s+(?:(?:for|of|and|the|de|du|des|et|la|le)\s+)?){2,8})"
-    r"\(([A-Z][A-Z0-9]{1,7})\)")
-# A web address: a name inside it is never a brand.
-RE_URL = re.compile(
-    r"(?:https?://|www\.)\S+|\b\S+\.(?:gc\.ca|ca|com|org|gov)/\S*", re.I)
-# The buyer's own equipment: existing, to fit, repair, transport, mount on...
-RE_BUYER_EQUIP = re.compile(
-    r"\b(?:intended|existing|currently|owned|in-service|in\s+service"
-    r"|compatib\w*|for\s+use\s+(?:with|on|in)|to\s+fit"
-    r"|transport\w*|carry\w*|haul\w*|tow\w*|loading"
-    r"|repair\w*|retrofit\w*|modif\w*|upgrad\w*|refurbish\w*|overhaul\w*"
-    r"|increase\w*|improve\w*|install\w*\s+(?:in|on|into)"
-    r"|mount\w*\s+(?:on|to|in)|existant\w*|réparation)\b", re.I)
-
-
-def _defined_acronyms(docs):
-    """Acronyms the tender spells out itself: never brands."""
-    out = set()
-    for d in docs:
-        for m in RE_DEFINED.finditer(d["text"]):
-            words, acro = m.group(1).split(), m.group(2)
-            full = "".join(w[0] for w in words).upper()
-            big = "".join(w[0] for w in words if w.lower() not in _SMALL).upper()
-            if full.endswith(acro) or big.endswith(acro):
-                out.add(acro.lower())
-    return out
-
-
-def _sentence_before(text, pos, limit=160):
-    """The part of the sentence before a mention."""
-    before = text[max(0, pos - limit):pos]
-    cut = max(before.rfind(". "), before.rfind(";"), before.rfind("\n\n"),
-              before.rfind(":"))
-    return before[cut + 1:] if cut >= 0 else before
-
-
-def _buyer_equipment(docs, hits):
-    """Does the sentence before a mention say it is the buyer's own
-    equipment? Returns those words, else None."""
-    text_of = {d["document"]: d["text"] for d in docs}
-    for h in hits:
-        before = _sentence_before(text_of[h["document"]], h["pos"])
-        if RE_BUYER_EQUIP.search(before):
-            return _norm(before)[-120:]
-    return None
-
-
 # Who cleared a name, in words for the case page.
 CLEARED_BY = {
     "OK": "rule: an equivalent is accepted",
     "OK_BLANKET_CLAUSE": "rule: a clause accepts equivalents for the whole "
                          "document",
     "OK_EQUIV_PRODUCTS_CLAUSE": "rule: the Equivalent Products clause",
-    "OK_BUYER_EQUIPMENT": "rule: the buyer's own equipment",
-    "OK_MAKE_LIST": "rule: one of a list of makes",
-    "OK_APPROVED_LIST": "rule: one of a list of approved products",
-    "OK_PLATFORM": "rule: the buyer's computer environment",
 }
 
+# Characters read after and before a mention for "or equivalent".
+WINDOW, WINDOW_BEFORE = 200, 80
 
-def _text_clearance(docs, name, hits, lines_of, window, window_before,
-                    blanket, equiv_clause):
-    """The first reason the text clears this name, else None.
-    Order: or equivalent, clauses, buyer's equipment, lists, platform."""
-    qualified = _qualified_anywhere(docs, name, window, window_before)
+
+def _text_clearance(docs, name, blanket, equiv_clause):
+    """The first reason the text clears this name, else None: "or
+    equivalent" near it, then a clause for the whole tender."""
+    qualified = _qualified_anywhere(docs, name, WINDOW, WINDOW_BEFORE)
     if qualified:
         return {"status": "OK", "qualified_at": qualified}
     if blanket:
         return {"status": "OK_BLANKET_CLAUSE"}
     if equiv_clause:
         return {"status": "OK_EQUIV_PRODUCTS_CLAUSE"}
-    equipment = _buyer_equipment(docs, hits)
-    if equipment:
-        return {"status": "OK_BUYER_EQUIPMENT", "buyer_equipment": equipment}
-    texts = {d["document"]: d["text"] for d in docs}
-    at = [(lines_of[h["document"]],
-           texts[h["document"]].count("\n", 0, h["pos"]) + 1) for h in hits]
-    if all(_in_approved_list(ls, n) for ls, n in at):
-        return {"status": "OK_APPROVED_LIST"}
-    if all(_in_make_list(ls, n) for ls, n in at):
-        return {"status": "OK_MAKE_LIST"}
-    if is_platform(name):
-        return {"status": "OK_PLATFORM"}
     return None
 
 
-def brands_without_equivalent(reference, text_dir=None, window=200,
-                              window_before=80, offline=False, cache=None):
-    """Level 1 for ONE tender -> findings, ok, unresolved, dropped.
-    A finding is a hypothesis with its quote, never a verdict."""
-    docs = tender_documents(reference, text_dir)
+def brands_without_equivalent(reference):
+    """Level 1 for ONE tender -> ok (cleared by the text) and unresolved
+    (for the local model), each name at its best line with an id."""
+    docs = tender_documents(reference)
     if not docs:
         return {"reference": reference, "error": "no extracted text found",
-                "documents": 0, "findings": [], "ok": [], "unresolved": []}
-    cache = load_cache() if cache is None else cache
+                "documents": 0, "findings": [], "ok": [], "unresolved": [],
+                "dropped": []}
     blanket = False
     equiv_clause = False
-    # 1. candidates in every file; one name in several files = one candidate
     per_brand = {}
-    lines_of = {d["document"]: d["text"].split("\n") for d in docs}
     for d in docs:
         text = d["text"]
         clause = bool(RE_DOC_CLAUSE.search(text)) or accepts_equivalents(text)
         blanket = blanket or clause
-        equiv_clause = equiv_clause or bool(
-            RE_EQUIV_CLAUSE.search(text))
-        # amendment: buyer's words only; other files: requirements section only
+        equiv_clause = equiv_clause or bool(RE_EQUIV_CLAUSE.search(text))
         view = amendment_view(text) if is_amendment(d) else \
             requirement_view(text)
         for c in _candidates(view):
-            key = c["name"].lower()
-            b = per_brand.setdefault(key, {"name": c["name"], "hits": []})
-            for occ in c["occurrences"]:
-                after = text[occ["end"]:occ["end"] + window]
-                before = text[max(0, occ["pos"] - window_before):occ["pos"]]
-                occ = dict(occ)
-                occ["document"] = d["document"]
-                occ["category"] = d["category"]
-                occ["blanket_clause"] = clause
-                occ["qualified"] = bool(RE_OR_EQUIV.search(after)
-                                        or RE_EQUIV_TO.search(before))
-                b["hits"].append(occ)
-    # 2. drop the tender's own acronyms and names inside web addresses
-    dropped = []
-    acros = _defined_acronyms(docs)
-    for key in [k for k in per_brand if k.split()[0] in acros]:
-        dropped.append({"brand": per_brand.pop(key)["name"],
-                        "decided_by": "rule: the tender's own acronym"})
-    text_of = {d["document"]: d["text"] for d in docs}
-    for key in list(per_brand):
-        keep = []
-        for h in per_brand[key]["hits"]:
-            t = text_of[h["document"]]
-            ls = t.rfind("\n", 0, h["pos"]) + 1
-            le = t.find("\n", h["pos"])
-            le = len(t) if le < 0 else le
-            col = h["pos"] - ls
-            if any(m.start() <= col < m.end()
-                   for m in RE_URL.finditer(t[ls:le])):
-                continue
-            keep.append(h)
-        if keep:
-            per_brand[key]["hits"] = keep
-        else:
-            dropped.append({"brand": per_brand.pop(key)["name"],
-                            "decided_by": "rule: part of a web address"})
-    # 3. Wikidata: is it a company? (cached)
-    wd = {k: verify_brand(b["name"], cache, offline)
-          for k, b in per_brand.items()}
-    # 4. each name: dropped, cleared (ok), unresolved (for the agent) or finding
-    findings, ok, unresolved = [], [], []
-    for key, b in per_brand.items():
-        verdict = wd[key]
+            b = per_brand.setdefault(c["name"].lower(),
+                                     {"name": c["name"], "hits": []})
+            b["hits"] += [dict(occ, document=d["document"],
+                               category=d["category"], blanket_clause=clause)
+                          for occ in c["occurrences"]]
+    ok, unresolved = [], []
+    for n, b in enumerate(per_brand.values(), 1):
         hits = b["hits"]
         best = max(hits, key=_evidence_rank)
         row = {
-            "brand": b["name"],
+            "id": n, "brand": b["name"],
             "document": best["document"], "category": best["category"],
             "page": best["page"], "line_no": best["line_no"],
             "evidence": best["line"],
@@ -658,68 +466,12 @@ def brands_without_equivalent(reference, text_dir=None, window=200,
                                                                h["page"]))],
             "blanket_clause": best["blanket_clause"],
         }
-        if verdict is False:                  # not a brand: not a finding
-            dropped.append({"brand": b["name"],
-                            "decided_by": "Wikidata: not a brand"})
-            continue
-        clear = _text_clearance(docs, b["name"], hits, lines_of, window,
-                                window_before, blanket, equiv_clause)
+        clear = _text_clearance(docs, b["name"], blanket, equiv_clause)
         if clear:
             row.update(clear, decided_by=CLEARED_BY[clear["status"]])
-            if verdict is None:
-                row["brand_unconfirmed"] = True
             ok.append(row)
-        elif verdict is None:
-            row["reason"] = "could not confirm this is a brand"
-            row["decided_by"] = "Wikidata could not confirm a brand"
-            unresolved.append(row)
         else:
-            row["status"] = "BRAND_WITHOUT_EQUIVALENT"
-            row["decided_by"] = ("rules: Wikidata confirms the brand, no "
-                                 "equivalent accepted")
-            findings.append(row)
-    findings.sort(key=lambda r: -r["occurrences"])
+            unresolved.append(dict(row, decided_by="the rules leave it open"))
     return {"reference": reference, "documents": len(docs),
             "blanket_clause": blanket, "equiv_products_clause": equiv_clause,
-            "findings": findings, "ok": ok,
-            "unresolved": unresolved, "dropped": dropped}
-
-
-def main():
-    """Command line: print one tender's level-1 result."""
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--tender", required=True, help="reference number")
-    ap.add_argument("--text-dir", default=None)
-    ap.add_argument("--offline", action="store_true",
-                    help="use the cache only, no Wikidata calls")
-    ap.add_argument("--json", action="store_true", help="print raw JSON")
-    args = ap.parse_args()
-    r = brands_without_equivalent(args.tender, args.text_dir,
-                                  offline=args.offline)
-    if args.json:
-        print(json.dumps(r, indent=2))
-        return
-    if r.get("error"):
-        sys.exit(f"{args.tender}: {r['error']}")
-    print(f"\nTender {r['reference']}  ({r['documents']} documents)")
-    if r["blanket_clause"]:
-        print("  a blanket 'brand names are for reference only' clause is "
-              "present")
-    print(f"\n  FINDINGS ... {len(r['findings'])}")
-    for f in r["findings"]:
-        print(f"\n    {f['brand']}   {f['document']} p.{f['page']} "
-              f"line {f['line_no']}")
-        print(f"      {f['evidence'][:160]}")
-        if f["occurrences"] > 1:
-            print(f"      also at: {', '.join(f['locations'][:4])}"
-                  + (" ..." if len(f["locations"]) > 4 else ""))
-    print(f"\n  compliant brand mentions ... {len(r['ok'])}")
-    if r["unresolved"]:
-        print(f"  unconfirmed candidates ..... {len(r['unresolved'])}"
-              "   (not reported as findings)")
-    if not r["findings"]:
-        print("\n  Nothing to report on level 1 for this tender.")
-
-
-if __name__ == "__main__":
-    main()
+            "findings": [], "ok": ok, "unresolved": unresolved, "dropped": []}
