@@ -218,13 +218,13 @@ def _models(out):
 
 
 def merge_spellings(findings):
-    """One finding per brand: a spelling joins a shorter one it begins with."""
+    """One finding per brand: a spelling joins a shorter one whose words it
+    holds, in order ("DFS FormLabs" joins "Formlabs")."""
     hosts = []
     for f in sorted(findings, key=lambda f: len(names.words(f["brand"]))):
         w = names.words(f["brand"])
-        host = next((h for hw, h in hosts if names.begins_with(f["brand"],
-                                                               h["brand"])),
-                    None)
+        host = next((h for hw, h in hosts if names.says(f["brand"],
+                                                        h["brand"])), None)
         if host is None:
             hosts.append((w, dict(f)))
             continue

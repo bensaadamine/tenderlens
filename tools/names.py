@@ -5,11 +5,11 @@ A name is read as its WORDS: lowercase letters and digits, any length ("GE",
 "3M" and "AG" count), accents kept; everything else separates words. Each
 comparison then states its own rule on those words:
 
-    begins_with(name, shorter)   merging spellings (M2): "FormLabs Form"
-                                 begins with "Formlabs"
-    says(text, name)             M2's quote check: the quote holds the whole
-                                 name, word after word ("General Electric"
-                                 is not said by "General Motors")
+    says(text, name)             M2's quote check, and merging spellings:
+                                 the text holds the whole name, word after
+                                 word ("DFS FormLabs" says "Formlabs";
+                                 "General Motors" does not say "General
+                                 Electric")
     part_of(brand, company)      brand = winner (M4): every word of the brand
                                  is a word of the company's name ("GE
                                  Healthcare" is not part of "Siemens
@@ -26,12 +26,6 @@ RE_WORD = re.compile(r"[0-9a-zà-ÿ]+")
 
 def words(s):
     return RE_WORD.findall((s or "").lower())
-
-
-def begins_with(name, shorter):
-    """The words of `name` start with all the words of `shorter`."""
-    n, s = words(name), words(shorter)
-    return bool(s) and n[:len(s)] == s
 
 
 def says(text, name):

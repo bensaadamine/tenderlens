@@ -221,9 +221,10 @@ def main():
                              "General Electric")
           and not names.says("a large engine", "GE")
           and names.says("1 x Knapheide KSS-96 body", "Knapheide KSS"))
-    check("merging: a spelling begins with the shorter one's words",
-          names.begins_with("FormLabs Form", "Formlabs")
-          and not names.begins_with("General Motors", "General Electric"))
+    check("merging: a spelling holds the shorter one's words, in order",
+          names.says("FormLabs Form", "Formlabs")
+          and names.says("DFS FormLabs", "Formlabs")
+          and not names.says("General Motors", "General Electric"))
 
     # ---- brand = winner: every word of the brand, not its first one
     check("a brand matches its maker, every word: Ford, Zurich Instruments",
@@ -282,6 +283,10 @@ def main():
     check("a merged spelling keeps its own place and words",
           any("l.2642" in x and "FormLabs Form" in x
               for x in merged[0]["locations"]))
+    dfs = m2s.merge_spellings([{"brand": "Formlabs"}, {"brand": "DFS FormLabs"}])
+    check("a name with a word before it joins its brand",
+          [r["brand"] for r in dfs] == ["Formlabs"]
+          and dfs[0]["also_written"] == ["DFS FormLabs"])
     ge = m2s.merge_spellings([{"brand": "General Electric"},
                               {"brand": "General Motors"}])
     check("two companies sharing a first word stay two findings",
