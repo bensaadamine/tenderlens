@@ -34,12 +34,6 @@ who lives off one buyer is a relationship. Same share at depth 1, opposite
 meaning - which is why the agent goes the extra step only when it matters,
 and records that it did.
 
--------------------------------------------------------------- the columns
-
-Detected from the header, never assumed. The award file has not been seen
-by the person who wrote this module; guessing its column names would be the
-same mistake as guessing a unit (decision 15). If detection fails, the error
-lists every header so the mapping can be fixed in one line.
 """
 
 
@@ -54,6 +48,7 @@ import sys
 import urllib.request
 
 from agents.evidence import Evidence, Finding
+from tools import paths
 
 csv.field_size_limit(10_000_000)
 
@@ -62,7 +57,7 @@ try:
 except Exception:
     pass
 
-AWARDS = "data/awards.csv"
+AWARDS = paths.AWARDS
 AWARDS_URL = ("https://canadabuys.canada.ca/opendata/pub/"
               "awardNoticeComplete-avisAttributionComplet.csv")
 
@@ -147,49 +142,18 @@ def fetch(path=AWARDS, url=AWARDS_URL):
     print(f"-> {path} ({os.path.getsize(path)/1e6:.0f} MB)")
 
 
-# -------------------------------------------------------- column detection
-def detect_columns(header):
-    """Map the fields M3 needs onto whatever the award file calls them."""
-    eng = [h for h in header if not re.search(r"-fra\b|fra$", h, re.I)]
-    low = {h: h.lower() for h in eng}
-
-    def pick(*tests):
-        for test in tests:
-            for h in eng:
-                if test(low[h]):
-                    return h
-        return None
-
-    cols = {
-        "ref": pick(lambda s: "referencenumber" in s),
-        "sol": pick(lambda s: "solicitationnumber" in s),
-        "supplier": pick(lambda s: "supplier" in s and "standard" in s
-                         and "name" in s,
-                         lambda s: "supplier" in s and "legal" in s
-                         and "name" in s,
-                         lambda s: "supplier" in s and "name" in s),
-        "buyer": pick(lambda s: "contractingentityname" in s,
-                      lambda s: "entity" in s and "name" in s),
-        "value": pick(lambda s: "totalcontractvalue" in s,
-                      lambda s: "contractamount" in s,
-                      lambda s: "contract" in s and "value" in s),
-        "date": pick(lambda s: "contractawarddate" in s,
-                     lambda s: "awarddate" in s),
-        "unspsc": pick(lambda s: s.strip('"﻿') == "unspsc"),
-        # for the M3 agent: where a supplier is, and what it won
-        "postal": pick(lambda s: "supplier" in s and "postalcode" in s),
-        "city": pick(lambda s: "supplier" in s and "city" in s),
-        "title": pick(lambda s: s.startswith("title")),
-    }
-    missing = [k for k in ("supplier", "buyer") if not cols[k]]
-    if not cols["sol"] and not cols["ref"]:
-        missing.append("sol/ref")
-    if missing:
-        raise SystemExit(
-            "award file: could not detect " + ", ".join(missing) +
-            ".\nHeaders seen:\n  " + "\n  ".join(header) +
-            "\nFix the matching test in detect_columns().")
-    return cols
+# ------------------------------------------------------------- the columns
+# The award file's columns M3 reads (CanadaBuys award notices, English).
+COLUMNS = {"ref": "referenceNumber-numeroReference",
+           "sol": "solicitationNumber-numeroSollicitation",
+           "supplier": "supplierLegalName-nomLegalFournisseur-eng",
+           "buyer": "contractingEntityName-nomEntitContractante-eng",
+           "value": "totalContractValue-valeurTotaleContrat",
+           "date": "contractAwardDate-dateAttributionContrat",
+           "unspsc": "unspsc",
+           "postal": "supplierAddressPostalCode-fournisseurAdresseCodePostal",
+           "city": "supplierAddressCity-fournisseurAdresseVille-eng",
+           "title": "title-titre-eng"}
 
 
 # ------------------------------------------------------------------ graph
@@ -201,7 +165,13 @@ def load_graph(path=AWARDS):
     with io.open(path, encoding="utf-8-sig", errors="replace",
                  newline="") as f:
         rd = csv.DictReader(f)
-        cols = detect_columns(rd.fieldnames or [])
+        missing = [c for k, c in COLUMNS.items() if k in ("supplier", "buyer")
+                   and c not in (rd.fieldnames or [])]
+        if missing:
+            raise SystemExit(f"{path}: no column {', '.join(missing)} - has "
+                             f"CanadaBuys renamed it? Update COLUMNS.")
+        have = set(rd.fieldnames or [])
+        cols = {k: c if c in have else None for k, c in COLUMNS.items()}
         by_sol = collections.defaultdict(list)
         by_ref = collections.defaultdict(list)
         by_base = collections.defaultdict(list)

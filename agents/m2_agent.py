@@ -2,8 +2,8 @@
 M2 AGENT - classifies the brand-like names the rules found in ONE tender.
 
 The rules (tools/brands.py) are good at FINDING names next to a model
-code, and bad at JUDGING them: on 4110, 9 of 11 rule findings were false
-("Net 30", "Hastelloy C-276", microscope holders the buyer already owns).
+code, and bad at JUDGING them.
+
 Judging needs context - the paragraph, the Q&A, the general clauses - and
 the right place to look differs from case to case. So this agent gets a goal
 and tools, and decides itself what to read next:

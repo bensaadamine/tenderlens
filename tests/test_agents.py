@@ -144,7 +144,7 @@ def main():
                                    "checked": True}}
     c3 = m4.build_case(m1, {"readable": True, "findings": [l2, dict(l2)]},
                        None)
-    check("level 2 alone cannot make a case (measured unreliable)",
+    check("a kind M4 does not score (old level-2 claims) makes no case",
           c3["route"] == "close")
 
     nosrc = dict(l1, source={"file": "rfp.pdf", "where": "p1",

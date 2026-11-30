@@ -1,6 +1,6 @@
 """Long commands started from the page: one at a time, each in its own
 process exactly as if typed by hand (python tenderlens.py ...). The output
-goes to reports/jobs/<stamp>_<name>.log, which the page shows as it grows.
+goes to knowledge/logs/jobs/<stamp>_<name>.log, which the page shows as it grows.
 """
 
 import os
@@ -9,8 +9,9 @@ import subprocess
 import sys
 import threading
 import time
+from tools import paths
 
-LOG_DIR = "reports/jobs"
+LOG_DIR = paths.JOBS
 _job = {}            # the command started last: id, args, proc
 
 

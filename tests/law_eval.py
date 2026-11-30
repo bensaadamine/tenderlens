@@ -24,11 +24,12 @@ import sys
 import time
 
 from tools import law_index
+from tools import paths
 
 QUESTIONS = os.path.join("tests", "law_questions.csv")
 K = 6
 DEPTH = 50
-OUT = os.path.join("reports", "law_eval")
+OUT = paths.LAW_EVAL
 
 
 def relevant(row):

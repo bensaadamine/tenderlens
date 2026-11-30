@@ -1,7 +1,7 @@
 """What the auditor's page reads and writes.
 
-It reads what the runs wrote - the knowledge bases (reports/kb/<group>/), the
-extracted documents (reports/text/) and the synthetic test runs - and computes
+It reads what the runs wrote - the knowledge bases (knowledge/kb/<group>/), the
+extracted documents (data/text/) - and computes
 no case itself. It writes two things: the auditor's verdict, recorded in
 feedback.csv and applied to the register at once, as `run --feedback` does;
 and the trash (move a tender there, restore it, delete it for good).
@@ -17,16 +17,15 @@ import os
 import re
 import time
 
-from pipeline.stream import (FB_COLS, KB, apply_verdict,
-                             delete_forever, installation, known_groups,
-                             restore, to_trash)
+from pipeline.stream import (FB_COLS, KB, apply_verdict, delete_forever,
+                             known_groups, restore, to_trash)
 from tools import documents
-from tools.report import ROUTE_ORDER
+from agents.m4_case_builder import ROUTE_ORDER
+from tools import paths
 
-KB_ROOT = "reports/kb"
-SYNTH_RUNS = "reports/synth/2510/runs"
-DEMO_DIR = "reports/demo"
-USAGE, ERRORS = "reports/llm_usage.csv", "reports/llm_errors.csv"
+KB_ROOT = paths.KB
+DEMO_DIR = paths.DEMO
+USAGE, ERRORS = paths.LLM_USAGE, paths.LLM_ERRORS
 GROQ_DAILY = 200_000           # Groq's free tier, tokens a day (tools/llm.py)
 AGENTS = {"m2_agent": "M2 agent - brand names",
           "m3_agent": "M3 agent - supplier spellings",
@@ -65,12 +64,12 @@ def _cases(kb):
 def tenders(group, trash=False):
     """Every registered tender: where it is now, the auditor's verdict, the
     case the register points to (None for a tender processed before cases
-    were logged - re-running the category gives it one), and whether the
-    installation (rules only) put it there. trash=True: the tenders in the
-    trash instead, with when they went there."""
+    were logged), and whether the rules alone read it (a family's first
+    run, or a run without the agents). trash=True: the tenders in the trash
+    instead, with when they went there."""
     kb = KB(group, KB_ROOT)
     cases = _cases(kb)
-    installed = installation(kb)[0]
+    rules = rules_only_runs(kb)
     out = []
     for ref, ev in kb.state().items():
         if (ev["status"] == "trashed") != trash or ev["status"] == "deleted":
@@ -79,9 +78,20 @@ def tenders(group, trash=False):
         out.append({"reference": ref, "pub_date": ev["pub_date"],
                     "pile": ev["pile"], "status": ev["status"],
                     "verdict": JUDGED.get(ev["status"]), "case": case,
-                    "installed": ev["run_id"][:15] in installed,
+                    "rules_only": ev["run_id"][:15] in rules,
                     "score": case["score"] if case else int(ev["score"] or 0),
                     "since": ev["at"]})
+    return out
+
+
+def rules_only_runs(kb):
+    """Stamps of the runs made without the agents, from each run's
+    settings (batches/<stamp>_settings.json)."""
+    out = set()
+    for path in glob.glob(os.path.join(kb.batches, "*_settings.json")):
+        with io.open(path, encoding="utf-8") as f:
+            if not json.load(f).get("settings", {}).get("agent"):
+                out.add(os.path.basename(path)[:15])
     return out
 
 
@@ -193,15 +203,8 @@ def document(ref, name):
     return None
 
 
-def synth_runs():
-    """The synthetic test's runs, newest first: [(stamp, summary path)]."""
-    paths = sorted(glob.glob(os.path.join(SYNTH_RUNS, "*", "summary.txt")),
-                   reverse=True)
-    return [(os.path.basename(os.path.dirname(p)), p) for p in paths]
-
-
 # ------------------------------------------------------- split purchases
-SPLIT_DIR = os.path.join("reports", "splits")
+SPLIT_DIR = paths.SPLIT_RUNS
 
 
 def split_run():
@@ -274,8 +277,7 @@ def _log(path):
 def groq_keys():
     """How many Groq keys are set (.env): each has its own daily quota."""
     from tools import llm
-    return max(1, sum(1 for p in llm.PROVIDERS
-                      if p["name"] == "groq" and os.environ.get(p["env"])))
+    return max(1, len(llm.available()))
 
 
 def agent_name(tag):
@@ -293,7 +295,7 @@ def _tokens(r):
 
 
 def usage():
-    """Every model call (reports/llm_usage.csv), per agent and per day."""
+    """Every model call (knowledge/logs/llm_usage.csv), per agent and per day."""
     rows = _log(USAGE)
     per_agent = collections.defaultdict(collections.Counter)
     last = {}
@@ -316,7 +318,7 @@ def usage():
 
 
 def errors(n=12):
-    """Failed model calls (reports/llm_errors.csv): counts, the last n."""
+    """Failed model calls (knowledge/logs/llm_errors.csv): counts, the last n."""
     rows = _log(ERRORS)
     counts = collections.Counter((agent_name(r.get("tag")), r.get("error"))
                                  for r in rows)

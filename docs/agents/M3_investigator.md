@@ -29,7 +29,7 @@ The award file writes one company several ways ("Agilent Technologies" / "Agilen
 - **Tools:** `variants` (other names at the same postal code or with the same first word, with city and award count), `awards` (what a name won), `decide`, `finish`. LangGraph loop, 6 steps; the last call has no tools.
 - **Only when it matters:** offered spellings are those that also won from this buyer in this category (they change the share); at depth 2, all spellings. Measured: 18 winners in 2510, 37 in 4110.
 - **Kept in code:** only names the tools showed can be decided; "same" needs a shared postal code **with the winner itself** (no chains through an accepted spelling), or names equal once generic words are dropped ("Canada", "Group"…); a joint venture is never the same as a partner; the counts are computed in code.
-- **Stored:** every decision goes to `reports/supplier_aliases.csv` (`winner, name, verdict, reason, decided_by, date`) and is never asked again — for the whole group of spellings judged the same company, so a merged spelling that later wins a tender reuses the group's decisions. Tools are called natively (`llm.tool` schemas). **The auditor can overrule** by adding a row with `decided_by = auditor`.
+- **Stored:** every decision goes to `knowledge/supplier_spellings.csv` (`winner, name, verdict, reason, decided_by, date`) and is never asked again — for the whole group of spellings judged the same company, so a merged spelling that later wins a tender reuses the group's decisions. Tools are called natively (`llm.tool` schemas). **The auditor can overrule** by adding a row with `decided_by = auditor`.
 - The case page says which spellings were counted together.
 - No model (quota used): the run stops and resumes later, as for M2.
 
@@ -52,4 +52,4 @@ python tenderlens.py awards --tender cb-425-92729935
 
 ## Open work
 - Only awarded tenders are read (decision 33). Tenders closed with documents but no award in the file wait on each family's "Award not found" list for a check by hand: 585 across the 6 families (2026-11-25).
-- Spelling variants: handled by the M3 agent (above); its decisions need an auditor's look the first time (`reports/supplier_aliases.csv`).
+- Spelling variants: handled by the M3 agent (above); its decisions need an auditor's look the first time (`knowledge/supplier_spellings.csv`).

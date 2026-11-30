@@ -6,27 +6,27 @@ and keep their text.
     python tenderlens.py prepare laws --text     # re-extract the text only
 
 Each source is downloaded to data/laws/<id>.<html|pdf> and its text written
-to reports/laws/<id>.txt, headed by its title, address and date. A failed
+to data/law_text/<id>.txt, headed by its title, address and date. A failed
 download keeps the previous file and is reported; the others go on. The
 list of sources is SOURCES below: official government and WTO pages.
 """
 
 import argparse
-import html
 import io
 import os
 import re
 import sys
 import time
 from html.parser import HTMLParser
+from tools import paths
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
     pass
 
-RAW_DIR = os.path.join("data", "laws")
-TEXT_DIR = os.path.join("reports", "laws")
+RAW_DIR = paths.LAW_PAGES
+TEXT_DIR = paths.LAW_TEXT
 INTL = ("https://www.international.gc.ca/trade-commerce/"
         "trade-agreements-accords-commerciaux/agr-acc/")
 SM = ("https://canadabuys.canada.ca/en/how-procurement-works/"

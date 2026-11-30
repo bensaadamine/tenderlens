@@ -51,8 +51,7 @@ function run(name, title, html, m) {
 }
 
 const TRASH_ASK = {
-  trash: ["Move to trash?", "<p>The tender leaves the queue and its requirements " +
-    "leave the knowledge base: later tenders are no longer compared with it. " +
+  trash: ["Move to trash?", "<p>The tender leaves the queue, and runs skip it. " +
     "Restore brings it back.</p>", "Move to trash"],
   delete: ["Delete forever?", "<p>Every line of this tender is erased from the " +
     "knowledge base. This cannot be undone. The next runs will not read it again.</p>",

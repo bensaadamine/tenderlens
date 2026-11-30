@@ -10,7 +10,6 @@
                             (rules or agent) reached it, the verdict
     /doc/<ref>              a document's text, the quoted line marked
     /agents                 what the agents did: calls, tokens, quota, errors
-    /synth                  the synthetic test's results
     /splits                 purchases split under the $25,000 limit (agent 3)
     /rules                  the rules of law the system checks, with sources
     /how                    the four agents: what each decides, its tools
@@ -61,11 +60,6 @@ def command(name, mode="hybrid", groups=(), splits=True):
         return (["update", "--groups", ",".join(groups)]
                 + ([] if agents else ["--rules-only"])
                 + ([] if splits else ["--no-splits"]))
-    if name == "synth":
-        # rules only from the page: with the agents, 259 copies need about
-        # 1.4 million tokens, several days of free quota (measured
-        # 2026-11-29) - that measurement is run from the command line
-        return ["eval", "synth", "--run"]
     return None
 
 
@@ -149,7 +143,7 @@ def known(g):
         raise HTTPException(404, "unknown family")
 
 
-PLACE_OF = {"agents": "how", "synth": "how", "splits": "families",
+PLACE_OF = {"agents": "how", "splits": "families",
             "trash": "families"}
 
 
@@ -347,7 +341,7 @@ def queue(g: str, show: str = "review"):
     tabs = "".join(f"<a href='?show={k}'{' class=on' if k == show else ''}>"
                    f"{v}<span class=count>{len(picks[k])}</span></a>"
                    for k, v in TABS.items())
-    items, installed, bare = [], [], []
+    items, by_rules, bare = [], [], []
     for t in picks[show]:
         c, ref = t["case"], t["reference"]
         acts = verdict_buttons(g, t) if t["pile"] == "quarantine" else ""
@@ -360,7 +354,7 @@ def queue(g: str, show: str = "review"):
         winner = (c.get("award") or {}).get("supplier")
         why = "".join(f"<div class=reason>{w}<span>{e(text)}</span></div>"
                       for text, w in reasons(c))
-        (installed if t["installed"] else items).append(
+        (by_rules if t["rules_only"] else items).append(
             f"<div class='item {c['route']}'><div class=edge></div>"
             f"<div class=body><div class=top>{sev(c)}<a class=title "
             f"href='/group/{g}/case/{quote(ref)}'>{e(c['title']) or ref}</a>"
@@ -371,18 +365,17 @@ def queue(g: str, show: str = "review"):
     empty = {"review": "Nothing left to review in this family.",
              "judged": "No verdict yet.", "all": "No case yet."}[show]
     body = (f"<div class=queue>{''.join(items)}</div>" if items else
-            "" if bare or installed else
+            "" if bare or by_rules else
             f"<div class='queue empty'>{empty}</div>")
-    if installed:
+    if by_rules:
         body += (
             f"<details class='component bare' open><summary><b>"
-            f"{len(installed)} case{'s' if len(installed) != 1 else ''} "
-            f"flagged at installation</b><span class=muted>rules only, no "
-            f"agent</span></summary><div class=inner><p class=muted>The base "
-            f"was started with the family's oldest tenders, read by the rules "
-            f"alone. These were flagged then and kept out of the base. Mark "
-            f"clean to add one to the base.</p><div class=queue>"
-            f"{''.join(installed)}</div></div></details>")
+            f"{len(by_rules)} case{'s' if len(by_rules) != 1 else ''} "
+            f"flagged by the rules alone</b><span class=muted>no agent"
+            f"</span></summary><div class=inner><p class=muted>The family's "
+            f"past tenders were read by the rules alone, for free. These "
+            f"were flagged then. Mark clean to add one to the base.</p><div "
+            f"class=queue>{''.join(by_rules)}</div></div></details>")
     if bare:
         body += (
             f"<details class='component bare'><summary><b>{len(bare)} "
@@ -466,19 +459,18 @@ def base(g: str, pile: str = "all"):
     for t in shown:
         ref, c = t["reference"], t["case"]
         name = f"<a href='/group/{g}/case/{quote(ref)}'>{e(ref)}</a>"
-        read_as = "Installation" if t["installed"] else "New tender"
+        read_as = "Rules only" if t["rules_only"] else "With the agents"
         lines.append(f"<tr><td class=mono>{name}</td><td>{e(t['pub_date'])}"
                      f"</td><td>{e(c['title'] if c else '')}</td><td>"
                      f"{state(t)}</td><td>{read_as}</td><td class=r>"
                      f"{t['score']}</td></tr>")
     body = (
-        "<dl class=setups><dt>Base</dt><dd>Closed tenders. Later tenders are "
-        "compared with them.</dd><dt>Quarantine</dt><dd>Alert and watch "
-        "cases, kept apart until you judge them.</dd><dt>No documents</dt>"
-        "<dd>Nothing to read.</dd><dt>Installation</dt><dd>The family's "
-        "oldest tenders, read by the rules alone to start the base.</dd>"
-        "<dt>New tender</dt><dd>Arrived after the installation; read with "
-        "the agents, unless the run left them out.</dd></dl>"
+        "<dl class=setups><dt>Base</dt><dd>Closed tenders: the family's "
+        "history.</dd><dt>Quarantine</dt><dd>Alert and watch cases, kept "
+        "apart until you judge them.</dd><dt>No documents</dt><dd>Nothing "
+        "to read.</dd><dt>Rules only</dt><dd>Read by the rules alone: the "
+        "family's past tenders, read for free on its first run.</dd>"
+        "<dt>With the agents</dt><dd>Every new tender since.</dd></dl>"
         + tbl(["Reference", "Published", "Title", "State", "Read as",
                "Score"], lines, right=(5,)))
     head = page_head(
@@ -586,7 +578,7 @@ def timeline(c):
                              f"{e(tool)}</td><td class=asked>{e(asked(args)[:220])}"
                              f"</td><td class=got>{e(got[:420])}</td></tr>")
             elif line.strip() and not line.strip().startswith("level 2"):
-                # level 2 (numbers against peers) is dormant: not shown
+                # older cases carry level-2 lines (removed 2026-11-30)
                 notes.append(f"<li>{e(line.strip())}</li>")
         chips = "<span class='who rules'>Rules</span>" + (
             "<span class='who agent'>Agent</span>" if steps else "")
@@ -651,8 +643,8 @@ def case(g: str, ref: str):
     c, docs = t["case"], data.document_names(ref)
     if t["pile"] == "trash":
         judge = (f"<div class=box><h3>In the trash</h3><p>Since "
-                 f"{e(when(t['since']))}. Its requirements are out of the "
-                 f"knowledge base.</p><div class=row>{trash_buttons(g, t)}"
+                 f"{e(when(t['since']))}. It is out of the queues, and runs "
+                 f"skip it.</p><div class=row>{trash_buttons(g, t)}"
                  f"</div></div>")
     else:
         judge = (f"<div class=box><h3>Your verdict</h3><p>Now: {state(t)}</p>"
@@ -660,9 +652,8 @@ def case(g: str, ref: str):
                  f"<div class=row>{verdict_buttons(g, t, small=False)}</div>"
                  f"</div><div class=box><button class='btn small' onclick="
                  f"\"trash('{g}','{e(ref)}','trash')\">Move to trash</button>"
-                 f"<p class='small muted'>It leaves the queue, and its "
-                 f"requirements leave the knowledge base. You can restore it "
-                 f"from the trash.</p></div>")
+                 f"<p class='small muted'>It leaves the queue, and runs skip "
+                 f"it. You can restore it from the trash.</p></div>")
     if not c:
         what = ("Nothing to read: no documents." if t["pile"] == "none" else
                 "This tender was processed before cases were saved, so its "
@@ -758,30 +749,6 @@ def agents():
         "Agent activity",
         "Model calls, tokens and failures, from the system's own logs.")
     return layout("Agent activity", head, body, "agents")
-
-
-@app.get("/synth", response_class=HTMLResponse)
-def synth(run: str = ""):
-    runs = data.synth_runs()
-    pick = next((p for s, p in runs if s == run), runs[0][1] if runs else None)
-    shown = run or (runs[0][0] if runs else "")
-    text = open(pick, encoding="utf-8").read() if pick else ""
-    picker = ("<select onchange=\"location.href='?run='+this.value\">"
-              + "".join(f"<option value={s}{' selected' if s == shown else ''}"
-                        f">{when(s)}</option>" for s, _ in runs[:10])
-              + "</select>" if runs else "")
-    head = page_head(
-        "Synthetic test",
-        "Brands planted in copies of real tenders: how many are found, and "
-        "that legal ones raise no alarm. The button runs the rules only (free, "
-        "a few minutes). With the agents, all copies take several days of "
-        "quota: run part of them from the command line, e.g. <span "
-        "class=mono>eval synth --run --online --agent --variants A,G,D</span>.",
-        f"{picker}<button class='btn primary' onclick=\"run('synth','','',"
-        f"'rules')\">Run the test (rules only)</button>")
-    body = (f"<pre class=report>{e(text)}</pre>" if text else
-            "<div class='queue empty'>No run yet.</div>")
-    return layout("Synthetic test", head, body, "synth")
 
 
 SPLIT_NAMES = {"split": "Split", "separate": "Separate", "unclear": "Unclear"}
@@ -909,8 +876,7 @@ def how():
         "How it works",
         "Rules where exactness matters, agents where judgement is needed. "
         "An agent chooses its own tools; the code checks what it concludes.",
-        "<a class=btn href='/agents'>Agent activity</a><a class=btn "
-        "href='/synth'>Synthetic test</a>")
+        "<a class=btn href='/agents'>Agent activity</a>")
     flow = (
         "<div class=flow>"
         "<div class=box><b>Notice</b><span>Rules: procedure, deadline, "
@@ -1035,9 +1001,9 @@ def trash_page():
                 lines, right=(4,)) if lines else
             "<div class='inbox empty'>The trash is empty.</div>")
     head = page_head(
-        "Trash", "Tenders taken out of the knowledge base: their "
-        "requirements no longer count, and runs skip them. Restore puts one "
-        "back where it was; Delete forever erases it.")
+        "Trash", "Tenders taken out of the knowledge base: they are out of "
+        "the queues, and runs skip them. Restore puts one back where it was; "
+        "Delete forever erases it.")
     return layout("Trash", head, body, "trash")
 
 

@@ -10,6 +10,7 @@ import re
 import statistics
 import sys
 from datetime import datetime
+from tools import paths
 
 csv.field_size_limit(10_000_000)
 
@@ -18,8 +19,8 @@ try:
 except Exception:
     pass
 
-TENDERS = "data/tenders.csv"
-TEXT_DIR = "reports/text"
+TENDERS = paths.TENDERS
+TEXT_DIR = paths.TEXT
 
 C_REF = "referenceNumber-numeroReference"
 C_TITLE = "title-titre-eng"

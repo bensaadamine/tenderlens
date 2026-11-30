@@ -10,7 +10,7 @@ List, in seconds and with the notice field as evidence, what the buyer declared:
 
 ## Input
 - `data/tenders.csv` — the notice feed (one row per tender).
-- `reports/text/` — only to know whether documents exist for the tender.
+- `data/text/` — only to know whether documents exist for the tender.
 
 ## What it looks for
 

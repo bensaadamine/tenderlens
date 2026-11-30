@@ -1,7 +1,7 @@
-# Data and outputs — never committed (tenders.csv alone is 185 MB)
+# Data, what the system keeps, and results — never committed (tools/paths.py)
 data/
-reports/
-!reports/selected_unspsc4.json
+knowledge/
+results/
 
 # Python
 __pycache__/

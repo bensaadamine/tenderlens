@@ -3,19 +3,16 @@ The incremental run's case log (pipeline/stream.py), tested on a
 temporary knowledge base - no data, no network. Audit finding 2026-11-01:
 a crash after a tender was registered left it skipped on the next run with
 no case anywhere. Checks: a case is written before its register event, a
-line cut by a crash is skipped, and the queue picks the case the register
-points to.
+line cut by a crash is skipped, and the auditor's page shows the case the
+register points to.
 
     python -m tests.test_stream_cases
 """
 
 
 import io
-import json
-import os
 import sys
 import tempfile
-from types import SimpleNamespace
 
 from pipeline import stream as ts
 
@@ -59,24 +56,16 @@ def main():
     check("a line cut by a crash is skipped, the rest is read",
           bad == 1 and len(logged) == 4)
 
-    args = SimpleNamespace(group="9999", kb_root=root, queue="current")
-    ts.queue(args)
-    with io.open(os.path.join(kb.dir, "current_queue.json"),
-                 encoding="utf-8") as f:
-        cur = {c["reference"]: c for c in json.load(f)["cases"]}
-    check("current queue: one case per registered tender",
+    from interface import data
+    data.KB_ROOT = root
+    cur = {t["reference"]: t for t in data.tenders("9999")}
+    check("the page: one case per registered tender",
           sorted(cur) == ["t-1", "t-2", "t-3"])
     check("the case that counts is the one the register points to",
-          cur["t-3"]["score"] == 7 and cur["t-3"]["route"] == "watch")
-    check("each case carries its current pile",
+          cur["t-3"]["case"]["score"] == 7
+          and cur["t-3"]["case"]["route"] == "watch")
+    check("each tender shows its current pile",
           cur["t-1"]["pile"] == "quarantine" and cur["t-2"]["pile"] == "base")
-
-    ts.queue(SimpleNamespace(group="9999", kb_root=root, queue="B1"))
-    with io.open(os.path.join(kb.batches, "B1_queue.json"),
-                 encoding="utf-8") as f:
-        b1 = json.load(f)["cases"]
-    check("a batch's queue is rebuilt from the log, crashed tender included",
-          sorted(c["reference"] for c in b1) == ["t-1", "t-2", "t-3"])
 
     print(f"\n{FAILS} failure(s)")
     sys.exit(1 if FAILS else 0)

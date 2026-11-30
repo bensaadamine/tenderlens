@@ -5,7 +5,7 @@ WIKIDATA - is this name a company?
                           False  not one (a person, a place, a standard...)
                           None   unknown - the M2 agent decides
 
-Each name is looked up once and cached in reports/brand_cache.json, so a brand
+Each name is looked up once and cached in knowledge/cache/wikidata_brands.json, so a brand
 confirmed on one tender costs nothing on the next. Wikidata is reachable only
 from the Windows machine; offline, only cached names are answered.
 """
@@ -16,8 +16,9 @@ import re
 import time
 import urllib.parse
 import urllib.request
+from tools import paths
 
-CACHE_PATH = "reports/brand_cache.json"
+CACHE_PATH = paths.BRAND_CACHE
 WD_API = "https://www.wikidata.org/w/api.php"
 UA = "TenderLens/0.1 (academic research)"
 

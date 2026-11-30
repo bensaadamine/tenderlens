@@ -4,7 +4,7 @@ DOCUMENTS - one tender's text, and where things sit in it.
 Every tool that reads a tender goes through here:
 
     tender_documents(ref)            the tender's extracted documents
-                                     (reports/text/<category>/<ref>__*.txt)
+                                     (data/text/<category>/<ref>__*.txt)
     requirement_mask / _view         which lines are the requirements section
     question_mask(lines)             which lines are a bidder speaking (Q&A)
     is_amendment / amendment_view    an amendment, reduced to what the buyer
@@ -18,8 +18,9 @@ import os
 import re
 
 from tools import sections
+from tools import paths
 
-TEXT_DIR = "reports/text"
+TEXT_DIR = paths.TEXT
 
 
 def tender_documents(reference, text_dir=None):
@@ -172,15 +173,7 @@ def question_mask(lines):
     Shared by the brand rules (_candidates) and the M2 agent, so both use one
     definition of "a bidder is speaking".
     A bidder's question is ONE PARAGRAPH: the block closes at an answer
-    marker, or at the first blank line after the question's text. Without
-    the blank-line close, a stray "Question 7" inside a catalogue RFSO
-    body opened a block of 4,943 lines and hid most of its specification.
-    Measured 2026-10-17: the blank-line close let a real bidder's text
-    through - "Question 28" quotes the spec clause, a blank line, then
-    "We will not provide a battery blanket as the coach is configured with
-    a ProHeat X45 Plus ..." read as the buyer naming a brand. So when an
-    answer marker follows within QA_LOOKAHEAD lines, the block runs to it;
-    only without one does the blank-line close apply.
+    marker, or at the first blank line after the question's text.
     """
     mask = []
     in_question = has_text = False

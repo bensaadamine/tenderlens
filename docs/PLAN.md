@@ -1,4 +1,4 @@
-# TenderLens — plan (updated 2026-11-25, deadline 2026-11-26)
+# TenderLens — plan (updated 2026-11-30, after the validation)
 
 ## What we present
 An assistant for a federal auditor: it clears most purchases with quoted evidence and builds a case file for the few worth a look, each reason tied to its rule of law. Four agents, one presenter each:
@@ -12,28 +12,25 @@ An assistant for a federal auditor: it clears most purchases with quoted evidenc
 
 Around them: M1 (rules, the notice) and the rules assistant (local Gemma, the law texts).
 
-## Done 2026-11-25
-- The claim changed: not "too many tenders for a human" (about 5 readable a week in our families) but clearing with evidence; rare signals are a finding.
-- Limited tendering: only the procedure counts; the reason field is not read (decision 51).
-- Split-purchase agent, its tests, blind labels and page (decision 52).
-- Lists the buyer calls approved products clear a brand; a hit's line is found from its position in the raw text (decision 29).
-- The rules of law behind each signal, linked from every case; the rules assistant on a local model (decision 53).
-- The auditor's page redesigned: top bar with four places (To decide, Families, Rules, How it works), one list of everything to decide, the tender's own words marked as evidence.
+## After the validation (2026-11-30): simpler code
+The teacher found the code too long and too hard to explain. Done:
+- **Removed:** level 2 (numbers against peer tenders: 0 of 803 cases used it), the 70/30 installation (it only fed level 2: a family's first run now reads its past tenders with the rules), the synthetic test (brands planted mechanically: an upper bound, hard to defend), the HTML queue files (the page shows the cases), M3's column guessing (the award file's columns are known).
+- **Simpler:** the model client (`tools/llm.py`, 691 → 432 lines): keys tried in turn, the server's wait respected; the same cache keys, so every replay still works.
+- **Added:** OCR for scanned pages and full reading of Excel files (`prepare/extract_text.py`).
+- **Clearer folders:** `data/` (downloaded and extracted), `knowledge/` (what the system keeps), `results/` (what we show); every path in `tools/paths.py`.
+- System code (agents, tools, pipeline, prepare): 10,584 → 8,418 lines. Same results: demo routes, held-out 36/37, law search 13/15, split rules 10/15.
 
-## Left (needs the Groq quota, run on Windows)
-1. `python tenderlens.py splits --agent --redo --labels tests/split_labels.csv` — agent 3 again, with the specific-quote rule (first run: 9 of 12, 2 false splits).
-2. `python tenderlens.py run --group 4111 --reprocess cb-981-22811944 --online --agent --m3-agent --m4-checks` — the 4111 false alert should close.
-3. `python tenderlens.py eval synth --run --online --agent --variants A,G,D` — the agent's 5 wrong clearances.
-4. `python tenderlens.py eval m2 --agent --online --split sample` — agent 1 on the random sample.
+## Left
+1. **Once, on Windows:** `python tenderlens.py prepare text --upgrade` — OCR on the 292 documents with scanned pages and full reading of the 355 Excel files (about an hour). Then `python tenderlens.py demo` and `python tenderlens.py eval m2 --agent --online --split holdout` online: 1 demo tender and 4 held-out tenders have new text, so their agent answers must be asked again.
+2. A feature to replace level 2 (to discuss).
+3. `python tenderlens.py splits --agent --redo --labels tests/split_labels.csv` — agent 3 with the specific-quote rule.
 
 Report and slides: another team member.
 
 ## Dropped, with reasons
-- Lead and critic agents: the lead's planning would be fake (always run every check), and a model choosing the checks was already measured worse; a critic built to clear findings would clear real ones (the agent already wrongly cleared 5 inserted brands).
+- Level 2, the comparison of numbers with peer tenders: built, measured, never used by a case (2026-11-30).
+- The synthetic test: mechanical insertions give an upper bound only; the labelled real sets measure better (2026-11-30).
+- Lead and critic agents: the lead's planning would be fake (always run every check), and a model choosing the checks was already measured worse; a critic built to clear findings would clear real ones.
 - Contract value growth after the award: the award file keeps one row per contract, earlier values are overwritten.
 - Complaints to the trade tribunal as ground truth: about 70 a year for all federal purchasing, mostly services; too few in our goods families. Future work.
-- Rebuilding the knowledge bases with the new agents: they feed only level 2 (dormant); about a week of quota.
-- A database for the knowledge bases: 21 MB for 6 families (about 900 cases), every page in 0.15–0.3 s, append-only files that a crash cannot corrupt, and verdicts already wait while a run writes. SQLite would pay off only at a much larger scale. Future work.
-
-## Earlier plan (2026-11-01), all done
-Native tool calling for the agents; brand names looked for in the requirements section only; the buyer's own equipment shown to the agent before it starts; M3 decisions per group of spellings, no chained merges; M4 measured (fixed order kept); `--reprocess`. The local model added then for fact extraction was removed on 2026-11-08 (no caller); the rules assistant brings a local model back for a different job.
+- A database for the knowledge bases: 12 MB for 6 families, every page in 0.15–0.3 s, append-only files that a crash cannot corrupt. Future work at a much larger scale.

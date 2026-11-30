@@ -1,38 +1,36 @@
 """
-LLM access for TenderLens: one pinned model.
+THE MODEL - every agent call goes to one pinned model on Groq.
 
-Groq's gpt-oss-120b answers every agent call ("strong"); gpt-oss-20b the
-label map's quick calls ("fast"). When Groq's daily quota is spent the run
-stops, and the next run resumes where it stopped - every verdict comes from
-the same model. Groq speaks the OpenAI chat-completions format, so there is
-one code path and no SDK to install: urllib only.
+    from tools import llm
+    llm.ask_json(system, user, strong=True, tools=[llm.tool(...)], tag="m2_agent")
+
+gpt-oss-120b answers the agents ("strong"); the same model is used for every
+measurement, so verdicts do not drift. Groq speaks the OpenAI chat format,
+so there is one HTTP call and no SDK: urllib only.
 
 Keys go in .env (never committed):
 
     GROQ_API_KEY=gsk_...      (free: console.groq.com)
-    GROQ_API_KEY2=gsk_...     (optional: a second Groq account. Same model, so
-                              verdicts do not change; each call goes to the
-                              key that can take it soonest - twice the calls
-                              a minute, twice the daily quota)
+    GROQ_API_KEY2=gsk_...     (optional: a second account, a second daily quota)
 
-With no key, ask() raises NoProvider; when every provider fails, a
-RuntimeError. The agents then stop the run (the next run resumes there) or,
-for the evals, keep the rules' result - never silently produce "no
-findings". Offline (TENDERLENS_OFFLINE=1) no key is needed: answers come
-from the cache only, and a missing one raises NotCached.
+THE CACHE. Every answer is saved in knowledge/cache/llm_answers.json, keyed by the
+model, the prompt and the tools offered. Asked again, the same question is
+answered from there: free, and the same verdict. Offline
+(python tenderlens.py --offline ...) only the cache answers; a question it
+never saw raises NotCached, so a replay never pays silently.
 
-Groq's free tier is about 6,000 tokens PER MINUTE and 200,000 per day - the
-real constraint on design: one question about forty candidates is far
-cheaper than forty questions about one. Callers batch; 429s are retried with
-the delay the server asks for.
+WHEN A CALL FAILS. The keys are tried in turn. "Too many tokens this
+minute": wait as long as the server says, then try again. "Daily quota
+used": that key is skipped for the rest of the run. When no key can answer,
+RuntimeError: the agents stop the run, and the next run resumes there -
+never a silent "no findings".
 
-Every answer is cached in reports/llm_cache.json, keyed by the model and a
-hash of the prompt, so a re-run costs nothing and gives the same verdicts.
+Every call is logged in knowledge/logs/llm_usage.csv (tokens; cache hits too, with
+0 tokens) and every failure in knowledge/logs/llm_errors.csv.
 
-    python tenderlens.py llm           # which models, and one test call
-    python tenderlens.py llm --usage   # tokens spent, by caller
+    python tenderlens.py llm           # the keys set, and one test call
+    python tenderlens.py llm --usage   # tokens spent, by agent
 """
-
 
 import csv
 import hashlib
@@ -43,176 +41,212 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from tools import paths
 
-CACHE_PATH = "reports/llm_cache.json"
-USAGE_PATH = "reports/llm_usage.csv"
-# Every failed call, one row: when, which provider and model, what went wrong
-# and the server's own message - without it, a silent 46-minute gap in an
-# agent run could not be explained.
-ERRORS_PATH = "reports/llm_errors.csv"
+CACHE_PATH = paths.LLM_CACHE
+USAGE_PATH = paths.LLM_USAGE
+ERRORS_PATH = paths.LLM_ERRORS
 
-# Tokens per minute each provider may take, a little under its free tier: a
-# 429 costs the Retry-After wait plus a round trip, and the retry spends the
-# tokens again.
-BUDGETS = {"groq": 5500}
-# Throttle, rest and quota are counted per KEY (_id): two Groq keys are two
-# accounts, each with its own limits.
-_windows = {}         # key -> [(unix_time, tokens)]
-_last_call = {}       # key -> unix_time
-_down_until = {}      # key -> unix_time; a key that errored rests
-DOWN_FOR = 60         # seconds
-DAY_OUT = 6 * 3600    # seconds a provider is skipped after "quota per day"
-# Groq only: two models answer differently, so mixing them made verdicts
-# differ between runs (a second provider, Gemini, was removed 2026-11-26).
-# Native tool calling: the request carries a schema per tool and the model's
-# tool call comes back as {"thought", "action", "args"} - the shape the
-# agents read, so a JSON reply still works. Before it, about half the agent
-# steps were lost on tools that don't exist or wrong argument names. A
-# provider that rejects tools is asked again without them.
-_no_tools = set()     # keys whose provider rejected a tools request this run
-
-# THE MODELS, pinned: the same model gives the same verdicts, and every
-# measurement was made with these. They are the models the cache was filled
-# with, so cached answers keep working (whichever key is set). A model the
-# provider has retired is an error that says so - never a silent switch to
-# another model. A second Groq key is the same provider and model under
-# another account: same name (logs, cache, provenance), its own "key" id.
-GROQ = {"name": "groq", "base": "https://api.groq.com/openai/v1",
-        "fast": "openai/gpt-oss-20b", "strong": "openai/gpt-oss-120b"}
-PROVIDERS = [
-    dict(GROQ, env="GROQ_API_KEY"),
-    dict(GROQ, env="GROQ_API_KEY2", key="groq#2"),
-]
+BASE = "https://api.groq.com/openai/v1"
+FAST, STRONG = "openai/gpt-oss-20b", "openai/gpt-oss-120b"   # pinned
+KEYS = {"GROQ_API_KEY": "groq", "GROQ_API_KEY2": "groq#2"}   # env -> log name
+PASSES = 6            # rounds over the keys before giving up
+_spent = set()        # keys whose daily quota is used, for this run
 
 
-def _auth(provider):
-    return "Bearer " + os.environ[provider["env"]]
+class NoProvider(Exception):
+    """No API key is set."""
 
 
-def _id(provider):
-    """The key a call goes through: throttle, rest and quota are per key."""
-    return provider.get("key", provider["name"])
+class NotCached(RuntimeError):
+    """Offline, and this question was never answered: nothing is sent."""
+
+
+class EmptyAnswer(RuntimeError):
+    """The model answered with nothing usable - not an outage."""
+
+
+def load_dotenv(path=".env"):
+    """KEY=value lines of .env into the environment (never overriding)."""
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8-sig") as f:
+        for line in f:
+            k, sep, v = line.strip().partition("=")
+            k = k.replace("export ", "").strip()
+            if sep and k and not k.startswith("#") and k not in os.environ:
+                os.environ[k] = v.strip().strip('"').strip("'")
+
+
+load_dotenv()
+
+
+def offline():
+    """TENDERLENS_OFFLINE=1: answers from the cache only."""
+    return os.environ.get("TENDERLENS_OFFLINE") == "1"
+
+
+def available():
+    """The keys that are set (.env)."""
+    return [env for env in KEYS if os.environ.get(env)]
 
 
 def tool(name, description, properties=None, required=None):
-    """One tool for ask(tools=...): a name, what it does, its arguments as
-    JSON-schema properties."""
+    """One tool the model may call: its name, what it does, its arguments."""
     return {"name": name, "description": description,
             "parameters": {"type": "object",
                            "properties": properties or {},
                            "required": list(required or [])}}
 
 
-class NoProvider(Exception):
-    """No API key is configured, so the caller must use its own rules."""
-
-
-def load_dotenv(path=".env"):
-    if not os.path.exists(path):
-        return
-    try:
-        with open(path, encoding="utf-8-sig") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                k, _, v = line.partition("=")
-                k = k.strip().lstrip("export ").strip()
-                v = v.strip().strip('"').strip("'")
-                if k and v and k not in os.environ:
-                    os.environ[k] = v
-    except OSError:
-        pass
-
-
-load_dotenv()
-
-
 # ------------------------------------------------------------------- caching
-def _load_cache(path=CACHE_PATH):
-    if os.path.exists(path):
-        try:
-            with open(path, encoding="utf-8") as f:
-                return json.load(f)
-        except (OSError, ValueError):
-            pass
-    return {}
+def _load_cache(path=None):
+    path = path or CACHE_PATH
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
 
 
-def _save_cache(cache, path=CACHE_PATH):
+def _save_cache(cache, path=None):
+    path = path or CACHE_PATH
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(cache, f, indent=1, sort_keys=True)
-    os.replace(tmp, path)
+    os.replace(path + ".tmp", path)
 
 
 def _key(model, system, user):
-    h = hashlib.sha256()
-    h.update((model + "\x00" + system + "\x00" + user).encode("utf-8"))
-    return h.hexdigest()[:32]
+    return hashlib.sha256((model + "\x00" + system + "\x00" + user)
+                          .encode("utf-8")).hexdigest()[:32]
 
 
-# -------------------------------------------------------------- the one call
-def allowed():
-    """The providers whose model may answer: Groq's keys."""
-    return list(PROVIDERS)
-
-
-def available():
-    """Providers a call may be sent to: allowed, and a key set."""
-    return [p for p in allowed() if os.environ.get(p["env"])]
-
-
-def models_for(provider):
-    """(fast, strong): the pinned model IDs of this provider."""
-    return provider["fast"], provider["strong"]
-
-
-def _post(provider, model, system, user, max_tokens, temperature, timeout,
-          tools=None):
-    req_body = {
-        "model": model,
-        "messages": [{"role": "system", "content": system},
-                     {"role": "user", "content": user}],
-        "max_tokens": max_tokens,
-        "temperature": temperature,
-    }
+def cache_key(model, system, user, tools=None):
+    """The question's place in the cache: other tools, other question."""
     if tools:
-        req_body["tools"] = [{"type": "function", "function": t}
-                             for t in tools]
-    body = json.dumps(req_body).encode("utf-8")
+        system += "\x01" + json.dumps(tools, sort_keys=True)
+    return _key(model, system, user)
+
+
+# ------------------------------------------------------------------ the call
+def ask(system, user, strong=False, max_tokens=1500, tools=None, tag="",
+        meta=None, timeout=60, verbose=False):
+    """The model's answer, as text: from the cache if this question was
+    asked before, else from Groq (and then saved). A tool call comes back
+    as JSON text {"thought", "action", "args"}. meta (a dict) is filled
+    with {"provider", "model", "cached"}."""
+    model = STRONG if strong else FAST
+    key = cache_key(model, system, user, tools)
+    meta = {} if meta is None else meta
+    hit = (_load_cache().get(key) or {}).get("answer", "")
+    if hit.strip():
+        _log_usage(tag, model, {}, cached=True)
+        meta.update(provider="groq", model=model, cached=True)
+        return hit
+    if offline():
+        raise NotCached(f"not in the cache (offline replay, {tag or 'llm'})")
+    if not available():
+        raise NoProvider("set GROQ_API_KEY (free at console.groq.com)")
+    answer = _call(model, system, user, max_tokens, tools, tag, timeout,
+                   verbose)
+    cache = _load_cache()
+    cache[key] = {"provider": "groq", "model": model, "answer": answer}
+    _save_cache(cache)
+    meta.update(provider="groq", model=model, cached=False)
+    return answer
+
+
+def _call(model, system, user, max_tokens, tools, tag, timeout, verbose):
+    """Try the keys in turn until one answers (see WHEN A CALL FAILS)."""
+    errors = []
+    for _ in range(PASSES):
+        wait, again = 0.0, False
+        for env in [e for e in available() if e not in _spent]:
+            name = KEYS[env]
+            try:
+                answer, usage = _post(env, model, system, user, max_tokens,
+                                      tools, timeout)
+            except urllib.error.HTTPError as e:
+                body = _http_body(e)
+                _log_error(tag, name, model, f"HTTP {e.code}", body)
+                slip = _tool_slip(body) if e.code == 400 else None
+                if slip:                  # a tool call, inside the error
+                    answer, usage = slip, {}
+                elif e.code == 400 and tools and re.search(
+                        r"tool|function", body, re.I):
+                    tools, again = None, True     # ask again, prompt alone
+                    errors.append(f"{name}: tools refused")
+                    continue
+                elif e.code == 429 and re.search(r"per ?day", body, re.I):
+                    _spent.add(env)
+                    errors.append(f"{name}: daily quota used")
+                    continue
+                elif e.code == 429:
+                    wait = max(wait, _retry_after(e))
+                    errors.append(f"{name}: too many tokens this minute")
+                    continue
+                elif e.code == 404 or re.search(
+                        r"decommission|model.{0,40}not found", body, re.I):
+                    raise RuntimeError(
+                        f"{name}: pinned model {model} is not served any "
+                        f"more (HTTP {e.code}) - update FAST/STRONG in "
+                        f"tools/llm.py and re-run the evals")
+                else:
+                    errors.append(f"{name}: HTTP {e.code}")
+                    continue
+            except Exception as e:        # network, timeout
+                _log_error(tag, name, model, type(e).__name__, str(e))
+                errors.append(f"{name}: {type(e).__name__}")
+                continue
+            _log_usage(tag, model, usage, cached=False,
+                       estimate=len(system + user + answer) // 4)
+            if answer.strip():
+                if verbose:
+                    print(f"    [{name}/{model}]")
+                return answer
+            # a reasoning model that ran out of room answers nothing:
+            # ask again with more room (never cache an empty answer)
+            _log_error(tag, name, model, "empty answer", "")
+            errors.append(f"{name}: empty answer")
+            max_tokens, again = min(max_tokens * 4, 16000), True
+        if wait:
+            if verbose:
+                print(f"    [groq] waiting {wait:.0f}s")
+            time.sleep(wait)
+        elif not again:
+            break
+    msg = "every provider failed -> " + "; ".join(errors[-4:])
+    if errors and errors[-1].endswith("empty answer"):
+        raise EmptyAnswer(msg)
+    raise RuntimeError(msg)
+
+
+def _post(env, model, system, user, max_tokens, tools=None, timeout=60):
+    """One request to Groq -> (answer text, usage)."""
+    body = {"model": model, "max_tokens": max_tokens, "temperature": 0.0,
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": user}]}
+    if tools:
+        body["tools"] = [{"type": "function", "function": t} for t in tools]
     req = urllib.request.Request(
-        provider["base"] + "/chat/completions", data=body,
-        headers={"Authorization": _auth(provider),
+        BASE + "/chat/completions", data=json.dumps(body).encode("utf-8"),
+        headers={"Authorization": "Bearer " + os.environ[env],
                  "Content-Type": "application/json",
                  "User-Agent": "TenderLens/0.1"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data = json.load(r)
-    # Every provider here speaks the OpenAI schema, so usage comes back the
-    # same way - but not all of them send it, so the caller must cope with {}.
-    choice = data["choices"][0]
-    msg = choice.get("message") or {}
-    if tools and msg.get("tool_calls"):
+    msg = data["choices"][0].get("message") or {}
+    if msg.get("tool_calls"):
         return tool_answer(msg), data.get("usage") or {}
-    answer = msg.get("content") or ""
-    if not answer.strip():
-        answer = _slip_from_message(msg)
-    if not answer.strip():
-        # kept for the error log: why was the answer empty?
-        _last_empty.update(finish=choice.get("finish_reason"),
-                           keys=sorted(k for k, v in msg.items() if v))
-    return answer, data.get("usage") or {}
-
-
-_last_empty = {}
+    return (msg.get("content") or "").strip() or _json_in_reasoning(msg), \
+        data.get("usage") or {}
 
 
 def tool_answer(msg):
     """A native tool call as the JSON the agents read:
     {"thought", "action", "args"}. One action per step: the first call."""
-    call = (msg.get("tool_calls") or [{}])[0]
-    fn = call.get("function") or {}
+    fn = ((msg.get("tool_calls") or [{}])[0]).get("function") or {}
     args = fn.get("arguments") or {}
     if isinstance(args, str):
         try:
@@ -225,85 +259,23 @@ def tool_answer(msg):
                       ensure_ascii=False)
 
 
-def _slip_from_message(msg):
-    """An empty answer whose content went elsewhere (gpt-oss on Groq,
-    2026-10-22): a native tool call, or JSON left in the reasoning text."""
-    for call in msg.get("tool_calls") or []:
-        fn = call.get("function") or {}
-        try:
-            args = json.loads(fn.get("arguments") or "{}")
-        except ValueError:
-            args = {}
-        if fn.get("name"):
-            return json.dumps({"name": fn["name"], "arguments": args})
-    reasoning = msg.get("reasoning") or msg.get("reasoning_content") or ""
+def _json_in_reasoning(msg):
+    """gpt-oss sometimes leaves its answer in its reasoning text: the last
+    JSON object there with an "action", else ""."""
+    text = msg.get("reasoning") or msg.get("reasoning_content") or ""
     found = ""
-    for m in re.finditer(r"\{[^{}]*(?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}[^{}]*)*\}",
-                         reasoning):
+    for m in re.finditer(r"\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}", text):
         try:
-            obj = json.loads(m.group(0))
-        except ValueError:
-            continue
-        if isinstance(obj, dict) and "action" in obj:
-            found = m.group(0)          # the last one is the decision
+            if "action" in json.loads(m.group(0)):
+                found = m.group(0)
+        except (ValueError, TypeError):
+            pass
     return found
 
 
-def _estimate(text):
-    """Rough token count for a provider that sends no usage block.
-
-    ~4 characters per token. Only used to keep the throttle honest and to
-    stop the log having holes; never reported as if it were measured.
-    """
-    return max(1, len(text) // 4)
-
-
-def _wait_needed(name, est, now=None):
-    """Seconds before this provider can take a call of `est` tokens."""
-    now = time.time() if now is None else now
-    win = _windows.setdefault(name, [])
-    win[:] = [(t, n) for t, n in win if now - t < 60]
-    budget = BUDGETS.get(name, 5500)
-    wait = 0.0
-    spent = sum(n for _t, n in win)
-    if spent + est > budget and win:
-        wait = 60 - (now - win[0][0]) + 1
-    return max(wait, 0.0)
-
-
-def _order(provs, est):
-    """The key that can take this call soonest first: one not resting, with
-    room in its minute, used least recently."""
-    if len(provs) < 2:
-        return provs
-    now = time.time()
-    return sorted(provs, key=lambda p: (_down_until.get(_id(p), 0) > now,
-                                        _wait_needed(_id(p), est, now),
-                                        _last_call.get(_id(p), 0)))
-
-
-def _throttle_p(name, est, verbose=False):
-    """Per-provider throttle: sleep until this provider has room."""
-    wait = _wait_needed(name, est)
-    if wait > 0:
-        if verbose:
-            print(f"    [{name} throttle] waiting {wait:.0f}s")
-        time.sleep(min(wait, 65))
-    now = time.time()
-    _windows.setdefault(name, []).append((now, est))
-    _last_call[name] = now
-
-
-def _http_body(exc):
-    """The error body of an HTTPError, read once. Never raises."""
-    try:
-        return exc.read(4000).decode("utf-8", "replace")
-    except Exception:
-        return ""
-
-
 def _tool_slip(body):
-    """The tool call a model emitted by mistake, as JSON text, else None."""
+    """Groq's "tool_use_failed" error carries the model's tool call: the
+    call, as JSON text, else None."""
     if "tool_use_failed" not in body:
         return None
     try:
@@ -314,301 +286,42 @@ def _tool_slip(body):
         return None
 
 
-def _log_error(tag, provider, model, error, exc=None, detail=None):
-    """Append one failed call to reports/llm_errors.csv. Never raises."""
-    if detail is None:
-        detail = ""
-        try:
-            if isinstance(exc, urllib.error.HTTPError):
-                detail = _http_body(exc)
-            elif exc is not None:
-                detail = str(exc)
-        except Exception:
-            pass
-    row = [time.strftime("%Y-%m-%dT%H:%M:%S"), tag or "", provider, model,
-           error, " ".join(detail.split())[:300]]
+def _http_body(exc):
     try:
-        os.makedirs(os.path.dirname(ERRORS_PATH) or ".", exist_ok=True)
-        new = not os.path.exists(ERRORS_PATH)
-        with open(ERRORS_PATH, "a", encoding="utf-8", newline="") as f:
-            w = csv.writer(f)
-            if new:
-                w.writerow(["ts", "tag", "provider", "model", "error",
-                            "detail"])
-            w.writerow(row)
-    except OSError:
-        pass
+        return exc.read(4000).decode("utf-8", "replace")
+    except Exception:
+        return ""
 
 
-USAGE_COLS = ["ts", "tag", "provider", "model", "cached",
-              "prompt_tokens", "completion_tokens", "total_tokens",
-              "estimated"]
-
-
-def _log_usage(tag, provider, model, usage, cached, est_total):
-    """Append one row per call to reports/llm_usage.csv.
-
-    Cache hits are logged too, with zero tokens. That is the point: the file
-    has to show what the cache SAVED, otherwise there is no way to tell a
-    cheap pipeline from one that simply did not run.
-    """
-    pt = usage.get("prompt_tokens")
-    ct = usage.get("completion_tokens")
-    tt = usage.get("total_tokens")
-    estimated = 0
-    if tt is None:
-        tt = 0 if cached else est_total
-        estimated = 0 if cached else 1
-    row = {
-        "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "tag": tag or "", "provider": provider, "model": model,
-        "cached": int(bool(cached)),
-        "prompt_tokens": pt if pt is not None else "",
-        "completion_tokens": ct if ct is not None else "",
-        "total_tokens": tt, "estimated": estimated,
-    }
+def _retry_after(exc):
+    """Seconds the server asks us to wait (at most a minute)."""
     try:
-        os.makedirs(os.path.dirname(USAGE_PATH) or ".", exist_ok=True)
-        new = not os.path.exists(USAGE_PATH)
-        with open(USAGE_PATH, "a", encoding="utf-8", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=USAGE_COLS)
-            if new:
-                w.writeheader()
-            w.writerow(row)
-    except OSError:
-        pass      # never let bookkeeping break a pipeline run
+        return min(float(exc.headers.get("retry-after")), 60.0)
+    except (TypeError, ValueError, AttributeError):
+        return 10.0
 
 
-def usage_summary(path=USAGE_PATH):
-    """(calls, cached_calls, total_tokens, by_tag) from the log."""
-    if not os.path.exists(path):
-        return 0, 0, 0, {}
-    calls = cached = total = 0
-    by_tag = {}
-    with open(path, encoding="utf-8", newline="") as f:
-        for r in csv.DictReader(f):
-            calls += 1
-            c = r.get("cached") == "1"
-            cached += int(c)
-            try:
-                t = int(r.get("total_tokens") or 0)
-            except ValueError:
-                t = 0
-            total += t
-            d = by_tag.setdefault(r.get("tag", ""), {"calls": 0, "tok": 0,
-                                                     "cached": 0})
-            d["calls"] += 1
-            d["tok"] += t
-            d["cached"] += int(c)
-    return calls, cached, total, by_tag
+# ---------------------------------------------------------------- JSON
+RE_JSON = re.compile(r"\{.*\}|\[.*\]", re.S)
 
 
-def usage_rows(path=USAGE_PATH):
-    """Rows of the token log, in order (calls logged by any tag)."""
-    if not os.path.exists(path):
-        return []
-    with open(path, encoding="utf-8", errors="replace", newline="") as f:
-        return list(csv.DictReader(line.replace("\0", "") for line in f))
-
-
-def agent_tokens(rows):
-    """Tokens the agents used in these rows. Count by position in the log
-    (usage_rows()[start:]), not by time: the log can be written on another
-    clock."""
-    n = 0
-    for r in rows:
-        if (r.get("tag") or "").endswith("_agent"):
-            try:
-                n += int(float(r.get("total_tokens") or 0))
-            except ValueError:
-                pass
-    return n
-
-
-def ask(system, user, strong=False, max_tokens=1500, temperature=0.0,
-        timeout=60, retries=2, verbose=False, tag="", tools=None, meta=None):
-    """Ask the model. Returns the raw text answer: from the cache if this
-    question was answered before, else from the first provider that
-    answers (_ask_one, with its retries).
-
-    tools: [llm.tool(...)] for native tool calling; a tool call comes back
-    as JSON text {"thought", "action", "args"}. meta: a dict, filled with
-    who answered - {"provider", "model", "cached"}.
-
-    Raises NotCached offline (TENDERLENS_OFFLINE=1) when the answer is not
-    in the cache, NoProvider if no key is set, or RuntimeError if every
-    provider failed - the caller decides what to do, because a silent empty
-    answer would look like "no findings".
-    """
-    # the tool list is part of the question: same prompt, other tools,
-    # other answer
-    sys_key = system if not tools else (
-        system + "\x01" + json.dumps(tools, sort_keys=True))
-    meta = {} if meta is None else meta
-    hit = _from_cache(sys_key, user, strong, tag, meta)
-    if hit is not None:
-        return hit
-    if offline():
-        raise NotCached(f"not in the cache (offline replay, {tag or 'llm'})")
-    provs = available()
-    if not provs:
-        raise NoProvider("set GROQ_API_KEY (free at console.groq.com)")
-    est = _estimate(system + user) + max_tokens // 4
-    errors = []
-    for p in _order(provs, est):
-        if _down_until.get(_id(p), 0) - time.time() > DOWN_FOR:
-            errors.append(f"{_id(p)}: daily quota used")
-            continue
-        answer, error = _ask_one(p, system, user, sys_key, strong, max_tokens,
-                                 temperature, timeout, retries, verbose, tag,
-                                 tools, est)
-        if answer is not None:
-            meta.update(provider=p["name"], model=models_for(p)[
-                1 if strong else 0], cached=False)
-            return answer
-        if error:
-            errors.append(error)
-    msg = "every provider failed -> " + "; ".join(errors)
-    if any(e.endswith("empty answer") for e in errors):
-        raise EmptyAnswer(msg)
-    raise RuntimeError(msg)
-
-
-def _from_cache(sys_key, user, strong, tag, meta):
-    """The saved answer to this question, or None - key or no key: a replay
-    needs no account. A live run takes only answers from the models it may
-    call (allowed); an offline replay takes any pinned model's, and meta
-    says which."""
-    cache = _load_cache()
-    for p in (PROVIDERS if offline() else allowed()):
-        model = models_for(p)[1 if strong else 0]
-        hit = cache.get(_key(model, sys_key, user))
-        # An empty cached answer is a truncated reasoning model, not a result.
-        # Caching one poisoned the cache: the next run returned "" instantly
-        # and never retried. Ignore them, and they get overwritten.
-        if hit and hit.get("answer", "").strip():
-            _log_usage(tag, p["name"], model, {}, True, 0)
-            meta.update(provider=p["name"], model=model, cached=True)
-            return hit["answer"]
-    return None
-
-
-def _ask_one(p, system, user, sys_key, strong, max_tokens, temperature,
-             timeout, retries, verbose, tag, tools, est):
-    """One provider, with its retries. (answer, None) - the answer is
-    cached - or (None, why it failed)."""
-    model = models_for(p)[1 if strong else 0]
-    use_tools = tools if _id(p) not in _no_tools else None
-    for attempt in range(retries + 1):
-        try:
-            _throttle_p(_id(p), est, verbose)
-            answer, usage = _post(p, model, system, user, max_tokens,
-                                  temperature, timeout, use_tools)
-        except urllib.error.HTTPError as e:
-            what, value = _http_error(e, p, model, tag, attempt, retries,
-                                      use_tools, verbose)
-            if what == "retry":
-                continue
-            if what == "no_tools":       # ask again with the prompt alone
-                use_tools = None
-                continue
-            if what == "fail":
-                return None, value
-            answer, usage = value, {}    # a tool call recovered from the error
-        except Exception as e:
-            _log_error(tag, _id(p), model, type(e).__name__, e)
-            _down_until[_id(p)] = time.time() + DOWN_FOR
-            return None, f"{_id(p)}: {type(e).__name__}"
-        _log_usage(tag, p["name"], model, usage, False,
-                   _estimate(system + user + answer))
-        if not answer.strip():
-            # Reasoning models (gpt-oss, magistral, o-series) spend the
-            # budget thinking and return an EMPTY message when it runs out.
-            # That is truncation, not a refusal: retry with more room.
-            if attempt < retries:
-                max_tokens = min(max_tokens * 4, 16000)
-                if verbose:
-                    print(f"    [{p['name']}] empty answer, retrying with "
-                          f"max_tokens={max_tokens}")
-                continue
-            # Never cache or return an empty answer (it reads as "no JSON"
-            # upstream); the next provider is tried instead.
-            _log_error(tag, _id(p), model, "empty answer",
-                       detail=json.dumps(_last_empty))
-            return None, f"{_id(p)}: empty answer"
-        cache = _load_cache()
-        cache[_key(model, sys_key, user)] = {"provider": p["name"],
-                                             "model": model, "answer": answer}
-        _save_cache(cache)
-        if verbose:
-            print(f"    [{_id(p)}/{model}]")
-        return answer, None
-    return None, None
-
-
-def _http_error(e, p, model, tag, attempt, retries, use_tools, verbose):
-    """What an HTTP error means for this call: ("retry", None),
-    ("no_tools", None) - this provider does not take tools -, ("answer",
-    text) - the model's tool call, recovered from the error body -, or
-    ("fail", why)."""
-    body = _http_body(e)
-    _log_error(tag, _id(p), model, f"HTTP {e.code}", e, body)
-    slip = _tool_slip(body) if e.code == 400 else None
-    if (e.code == 400 and use_tools and not slip
-            and re.search(r"tool|function", body, re.I)):
-        _no_tools.add(_id(p))
-        if verbose:
-            print(f"    [{p['name']}] no native tools, retrying with JSON")
-        return "no_tools", None
-    if slip:
-        if verbose:
-            print(f"    [{p['name']}] tool call recovered")
-        return "answer", slip
-    if e.code == 429 and re.search(r"PerDay|per day", body, re.I):
-        # a daily quota will not come back in a minute: drop the provider
-        # for this run instead of retrying every call
-        _down_until[_id(p)] = time.time() + DAY_OUT
-        return "fail", f"{_id(p)}: daily quota used"
-    if e.code == 429 and attempt < retries:
-        # honour Retry-After when the server sends one
-        try:
-            wait = float(e.headers.get("retry-after"))
-        except (TypeError, ValueError):
-            wait = 8.0 * (attempt + 1)
-        if verbose:
-            print(f"    [{p['name']}] rate limited, waiting {wait:.0f}s")
-        time.sleep(min(wait, 60))
-        return "retry", None
-    if e.code == 404 or re.search(r"model.{0,40}(decommission|not found|"
-                                  r"does not exist)", body, re.I):
-        return "fail", (f"{p['name']}: pinned model {model} is not served "
-                        f"any more (HTTP {e.code}) - update PROVIDERS in "
-                        f"tools/llm.py and re-run the evals")
-    _down_until[_id(p)] = time.time() + DOWN_FOR
-    return "fail", f"{_id(p)}: HTTP {e.code}"
-
-
-class NotCached(RuntimeError):
-    """Offline, and this question was never answered: nothing is sent. The
-    agents stop on it as on an outage, so a replay never pays silently."""
-
-
-def offline():
-    """TENDERLENS_OFFLINE=1: answers come from the cache only, never a
-    provider (python tenderlens.py --offline <command>, demo --offline)."""
-    return os.environ.get("TENDERLENS_OFFLINE") == "1"
-
-
-class EmptyAnswer(RuntimeError):
-    """A provider answered, but with nothing usable. The caller may try again
-    with a different prompt; it is not an outage."""
+def ask_json(system, user, **kw):
+    """ask(), with the answer read as JSON (``` fences and prose around it
+    are dropped)."""
+    raw = ask(system, user, **kw)
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.S)
+    try:
+        return json.loads(text)
+    except ValueError:
+        m = RE_JSON.search(text)
+        if not m:
+            raise ValueError(f"no JSON in answer: {raw[:200]}")
+        return json.loads(m.group(0))
 
 
 def json_asker(models, **kw):
-    """An agent's (system, user) -> JSON function that counts, in `models`
-    (a collections.Counter), which model answered each call:
-    {"groq/openai/gpt-oss-120b": 5}. kw goes to ask_json (tag, strong...);
-    a call may add more (tools=...)."""
+    """An agent's (system, user) -> JSON function. It counts in `models` (a
+    Counter) which model answered each call; kw goes to ask_json."""
     def call(system, user, **more):
         meta = {}
         try:
@@ -619,9 +332,68 @@ def json_asker(models, **kw):
     return call
 
 
+# ------------------------------------------------------------- the logs
+USAGE_COLS = ["ts", "tag", "provider", "model", "cached", "prompt_tokens",
+              "completion_tokens", "total_tokens", "estimated"]
+
+
+def _append(path, cols, row):
+    """One row at the end of a CSV log. Never breaks a run."""
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        new = not os.path.exists(path)
+        with open(path, "a", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            if new:
+                w.writerow(cols)
+            w.writerow(row)
+    except OSError:
+        pass
+
+
+def _log_usage(tag, model, usage, cached, estimate=0):
+    """One row per call; a cache hit too, with 0 tokens - so the log shows
+    what the cache saved."""
+    total = usage.get("total_tokens")
+    _append(USAGE_PATH, USAGE_COLS, [
+        time.strftime("%Y-%m-%dT%H:%M:%S"), tag or "", "groq", model,
+        int(cached), usage.get("prompt_tokens", ""),
+        usage.get("completion_tokens", ""),
+        total if total is not None else (0 if cached else estimate),
+        int(total is None and not cached)])
+
+
+def _log_error(tag, name, model, error, detail=""):
+    _append(ERRORS_PATH, ["ts", "tag", "provider", "model", "error",
+                          "detail"],
+            [time.strftime("%Y-%m-%dT%H:%M:%S"), tag or "", name, model,
+             error, " ".join(str(detail).split())[:300]])
+
+
+def usage_rows(path=None):
+    """Every row of the token log, in order."""
+    path = path or USAGE_PATH
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8", errors="replace", newline="") as f:
+        return list(csv.DictReader(line.replace("\0", "") for line in f))
+
+
+def _tokens(r):
+    try:
+        return int(float(r.get("total_tokens") or 0))
+    except ValueError:
+        return 0
+
+
+def agent_tokens(rows):
+    """Tokens the agents used in these rows (usage_rows()[start:])."""
+    return sum(_tokens(r) for r in rows
+               if (r.get("tag") or "").endswith("_agent"))
+
+
 def answers_by_model(rows):
-    """{provider/model: calls} for the agents' calls in these token-log
-    rows (usage_rows()[start:]), cache hits included."""
+    """{provider/model: calls} for the agents' calls in these rows."""
     out = {}
     for r in rows:
         if (r.get("tag") or "").endswith("_agent"):
@@ -630,60 +402,33 @@ def answers_by_model(rows):
     return out
 
 
-RE_JSON = re.compile(r"\{.*\}|\[.*\]", re.S)
-
-
-def ask_json(system, user, **kw):
-    # kw passes straight through, so tag= reaches the usage log.
-    """ask(), but parse the answer as JSON. Models wrap JSON in prose and in
-    ``` fences often enough that stripping them is not optional."""
-    raw = ask(system, user, **kw)
-    text = raw.strip()
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.S)
-    try:
-        return json.loads(text)
-    except ValueError:
-        m = RE_JSON.search(text)
-        if not m:
-            raise ValueError(f"no JSON in answer: {raw[:200]}")
-        return json.loads(m.group(0))
-
-
 # ---------------------------------------------------------------------- main
 def main():
-    provs = available()
-    if not provs:
-        print("No LLM provider configured.")
-        print("Free key: https://console.groq.com  then put this in .env:")
+    if "--usage" in sys.argv:
+        by_tag = {}
+        for r in usage_rows():
+            d = by_tag.setdefault(r.get("tag") or "(none)", [0, 0, 0])
+            d[0] += 1
+            d[1] += r.get("cached") == "1"
+            d[2] += _tokens(r)
+        print(f"  {'tag':24s} {'calls':>6} {'cached':>7} {'tokens':>9}")
+        for t, (n, c, tok) in sorted(by_tag.items(), key=lambda x: -x[1][2]):
+            print(f"  {t:24s} {n:6d} {c:7d} {tok:9,}")
+        return 0
+    if not available():
+        print("No key. Free key: https://console.groq.com, then in .env:")
         print("  GROQ_API_KEY=gsk_...")
         return 1
-
-    if "--usage" in sys.argv:
-        calls, cached, total, by_tag = usage_summary()
-        print(f"{calls} calls logged, {cached} served from cache, "
-              f"{total:,} tokens spent\n")
-        print(f"  {'tag':24s} {'calls':>6} {'cached':>7} {'tokens':>9}")
-        for t, d in sorted(by_tag.items(), key=lambda x: -x[1]["tok"]):
-            print(f"  {(t or '(none)'):24s} {d['calls']:6d} "
-                  f"{d['cached']:7d} {d['tok']:9,}")
-        return 0
-
-    print("calls go to:")
-    for p in provs:
-        fast, strong = models_for(p)
-        print(f"  {_id(p):10s} fast={fast}  strong={strong}")
-
-    print("\ntesting the first one ...")
+    print(f"keys: {', '.join(KEYS[e] for e in available())}; "
+          f"model: {STRONG}\ntesting ...")
     try:
-        r = ask_json(
-            "You answer only with JSON.",
-            'Is "Leica" a company? Answer {"company": true or false}.',
-            verbose=True, tag="selftest")
-        print("  ->", r)
+        print("  ->", ask_json("You answer only with JSON.",
+                               'Is "Leica" a company? Answer {"company": '
+                               'true or false}.', verbose=True,
+                               tag="selftest"))
     except Exception as e:
         print(f"  failed: {type(e).__name__}: {e}")
         return 1
-    print("\nOK")
     return 0
 
 

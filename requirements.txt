@@ -1,10 +1,13 @@
 # TenderLens — Canada pipeline
-# Everything else is the Python standard library (csv, zipfile, re).
 # Smart App Control is off on our Windows machines, so compiled packages
 # install; the pipeline still needs no pandas.
 
 requests>=2.31
 pdfminer.six>=20231228
+# scanned pages (OCR) and Excel files (prepare/extract_text.py)
+pymupdf>=1.24
+rapidocr-onnxruntime>=1.3
+openpyxl>=3.1
 # the M2 agent's loop (agents/m2_agent.py); without it the same loop runs in
 # plain Python. Tested with 1.2.16 on Windows / Python 3.11.
 langgraph>=1.2

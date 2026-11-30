@@ -16,11 +16,10 @@ Steps, in order; the update stops at the first one that fails:
      skipped, so only new tenders' documents are fetched)
   3. extract their text (text already extracted is reused)
   4. run each group: only tenders not yet in its knowledge base are processed,
-     oldest first (pipeline/stream.py). A group with no knowledge base is
-     installed first: its oldest 70% of tenders, rules only (0 tokens). New
-     tenders get the hybrid chain: the M2 and M3 agents and M4's checks (the
-     model's daily quota: a run that spends it stops, the next resumes);
-     --rules-only leaves the agents out.
+     oldest first (pipeline/stream.py). A family read for the first time
+     gets its past tenders with the rules only (0 tokens). New tenders get
+     the agents: M2, M3 and M4's checks (the model's daily quota: a run
+     that spends it stops, the next resumes); --rules-only leaves them out.
   5. look for split purchases in the fresh award file, every goods category
      (agents/split_agent.py): the rules find the groups, the agent judges
      only the groups it has not judged yet (--rules-only: the rules alone).
@@ -43,8 +42,9 @@ from agents.m1_screener import C_REF, TENDERS
 from agents.m3_investigator import AWARDS, AWARDS_URL, fetch
 from pipeline.stream import PROGRESS, known_groups
 from prepare.profile_tenders import FEED
+from tools import paths
 
-PREVIOUS = "data/previous"
+PREVIOUS = paths.PREVIOUS
 
 
 def refresh(path, url):
@@ -191,14 +191,11 @@ def main():
             seen.update(k=int(k), n=int(n))
             mark(s, "progress", f"reading new tender {k} of {n}")
         call.on_progress = on_progress
-        if g not in started:
-            mark(step_id, "progress", "starting its knowledge base: the "
-                                      "oldest 70%, rules only")
-            code, lines = call("run", "--group", g, "--online", "--install")
-            if code:
-                mark(step_id, "fail", last_words(lines))
-                return 1
-        code, lines = call("run", "--group", g, "--online", *agents)
+        if g not in started:     # a new family: its past tenders, for free
+            mark(step_id, "progress", "a new family: its past tenders, "
+                                      "rules only")
+        code, lines = call("run", "--group", g, "--online",
+                           *(agents if g in started else []))
         call.on_progress = None
         if any(QUOTA_DOWN in l for l in lines):
             read = (f" - {seen['k'] - 1} of {seen['n']} new tenders read, "

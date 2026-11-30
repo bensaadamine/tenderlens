@@ -39,7 +39,6 @@ What stays in code: all scoring and routing (`build_case`); M2's and M3's own ch
 | short bidding window | 1 |
 | no trade agreement (context) | 1, ranks only |
 | recurring / dependent supplier (context) | 1 / 2, only if a document finding exists |
-| level 2 (low confidence) | 1, max 2 |
 
 - **Alert:** 5 points **from document findings alone** — two brands, or a brand that won.
 - **Watch:** 2 points **without counting context**, and at least one claim that is neither declared by the buyer nor context.
@@ -58,7 +57,7 @@ Points are an ordering, not a probability — there is no ground truth yet to fi
 - `followups` — what M4 checked again; `m4_checks` — mode, number of checks, note
 - `award`, `trace` (with `M4` when the checks ran)
 
-The pipeline (`pipeline/one_tender.py`, `pipeline/stream.py`, through `tools/report.py`) writes all cases to `…_queue.html / .csv / .json`.
+The pipeline (`pipeline/one_tender.py`, `pipeline/stream.py`) writes every case to the family's knowledge base (`knowledge/kb/<family>/cases.jsonl`); the auditor's page shows them.
 
 ## Run it
 Through the pipeline (`python tenderlens.py tender <ref>`, `python tenderlens.py run --group <code>`). Add `--m4-checks` for the checks (LLM, Windows). Without the flag, M4 is rules only. No model answering → the run stops and resumes from that tender (`Settings(on_outage="keep")` ranks the case as it stands).

@@ -27,7 +27,7 @@ TWO SETS (audit finding 2026-11-01):
 
 EVERY RUN KEEPS ITS EVIDENCE (audit finding 2026-11-01: the 36-case agent
 result of 2026-10-23 was overwritten by a later one-tender run). Each run
-writes reports/m2_eval/<stamp>_<mode>[_partial]/: cases.csv, summary.txt
+writes results/m2_eval/<stamp>_<mode>[_partial]/: cases.csv, summary.txt
 (with the code commit and settings) and, with --agent, traces.txt. Nothing
 is ever overwritten.
 
@@ -54,13 +54,14 @@ from agents import m2_spec_auditor
 from tools import brands
 from tools import llm
 from tools import documents
+from tools import paths
 
 LABELS = os.path.join("tests", "m2_labels.csv")
 HOLDOUT = os.path.join("tests", "m2_holdout.csv")
 # A random sample of real tenders, 17 per family over 6 families (2026-11-24):
 # every name the rules raise, labelled, plus the lock-ins they never raised.
 SAMPLE = os.path.join("tests", "m2_sample.csv")
-OUT_DIR = os.path.join("reports", "m2_eval")
+OUT_DIR = paths.M2_EVAL
 STOP_AFTER = 3      # tenders in a row where the agent could not run
 LETTERS = set("abcdef")
 HOLDOUT_COLS = ["reference", "name", "letter", "source", "split",
@@ -199,19 +200,21 @@ def _tenders_with_text(group):
 
 
 def _agent_findings():
-    """Brand findings the M2 agent gave in the incremental runs' batches -
+    """Brand findings the M2 agent gave in the runs made with the agents -
     never labelled, so they test the agent where it said 'f'."""
+    from pipeline.stream import KB, known_groups
     out = []
-    for fp in sorted(glob.glob(os.path.join("reports", "kb", "*", "batches",
-                                            "*_queue.json"))):
-        try:
+    for g in known_groups():
+        kb = KB(g)
+        with_agent = set()
+        for fp in glob.glob(os.path.join(kb.batches, "*_settings.json")):
             with io.open(fp, encoding="utf-8") as f:
-                d = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if not (d.get("meta") or {}).get("agent"):
-            continue
-        for c in d.get("cases", []):
+                if json.load(f).get("settings", {}).get("agent"):
+                    with_agent.add(os.path.basename(fp)[:15])
+        for e in kb.cases()[0]:
+            if e["batch"] not in with_agent:
+                continue
+            c = e["case"]
             for x in c.get("claims", []):
                 if x.get("kind") == "brand_without_equivalent":
                     s = x.get("source") or {}
@@ -220,7 +223,7 @@ def _agent_findings():
                                 "document": s.get("file") or "",
                                 "line_no": "", "evidence": s.get("line") or "",
                                 "source": "M2 agent finding, batch "
-                                          + os.path.basename(fp)[:15]})
+                                          + e["batch"]})
     return out
 
 
@@ -397,7 +400,7 @@ def main():
             else 0
         if down_in_a_row >= STOP_AFTER:
             print(f"\nStopped: the agent could not run on {STOP_AFTER} "
-                  f"tenders in a row. See reports/llm_errors.csv.")
+                  f"tenders in a row. See knowledge/logs/llm_errors.csv.")
             break
     if traces:
         traces.close()

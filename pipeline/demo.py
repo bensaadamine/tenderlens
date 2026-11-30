@@ -11,8 +11,7 @@ Each tender is here for one reason (TENDERS below). The two setups:
               which spellings are the winner's company, M4 runs its checks
               before ranking
 
-Writes reports/demo/<stamp>/: summary.txt (the table below) and, per setup,
-<setup>_queue.html / .csv / .json - the case pages an auditor would open.
+Writes results/demo/<stamp>/summary.txt: the table below.
 """
 
 
@@ -22,10 +21,9 @@ import os
 import time
 
 from tools import llm
-from tools import report
 from pipeline import one_tender
-from pipeline import stream
 from pipeline.settings import Settings
+from tools import paths
 
 TENDERS = [
     ("cb-484-58375289", "real lock-in: SUSS Microtec required, no equivalent"),
@@ -52,8 +50,6 @@ def main():
                     help="no network: Wikidata and model answers from the "
                          "caches only; a missing answer is reported, never "
                          "paid")
-    ap.add_argument("--no-level2", action="store_true",
-                    help="skip level 2 (dormant: numbers against peers)")
     ap.add_argument("--setups", nargs="+", choices=list(SETUPS),
                     default=list(SETUPS))
     a = ap.parse_args()
@@ -62,24 +58,18 @@ def main():
         os.environ["TENDERLENS_OFFLINE"] = "1"
 
     shared = one_tender.load_shared(verbose=False)
-    # level 2's peers: the installation's base, frozen, so the demo gives the
-    # same result whatever was run since
-    per_tender = {ref: stream.with_peers(shared, ref, frozen=True)
-                  if not a.no_level2 else shared for ref, _ in TENDERS}
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    out_dir = os.path.join("reports", "demo", stamp)
+    out_dir = os.path.join(paths.DEMO, stamp)
     os.makedirs(out_dir, exist_ok=True)
 
     routes, tokens, models = {}, {}, {}
     for name in a.setups:
         start = len(llm.usage_rows())
-        cases = []
         for ref, _why in TENDERS:
             try:
-                c = one_tender.run_one(ref, per_tender[ref], Settings(
-                    online=online, level2=not a.no_level2, **SETUPS[name]))
+                c = one_tender.run_one(ref, shared, Settings(
+                    online=online, **SETUPS[name]))
                 routes[name, ref] = f"{c['route']} {c['score']}"
-                cases.append(c)
             except one_tender.AGENT_DOWN as e:
                 routes[name, ref] = ("not in cache" if a.offline
                                      else "no model")
@@ -87,13 +77,6 @@ def main():
             print(f"  {name:8} {ref:18} {routes[name, ref]}")
         tokens[name] = llm.agent_tokens(llm.usage_rows()[start:])
         models[name] = llm.answers_by_model(llm.usage_rows()[start:])
-        if cases:
-            report.write_outputs(cases, {
-                "scope": f"demo, setup '{name}'"
-                         f"{' (replayed offline)' if a.offline else ''}",
-                "generated": time.strftime("%Y-%m-%d %H:%M"),
-                "awards": bool(shared[3])},
-                os.path.join(out_dir, f"{name}_queue"))
 
     w = max(len(why) for _, why in TENDERS)
     lines = [f"TenderLens demo - {stamp}"

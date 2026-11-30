@@ -6,7 +6,7 @@
 Answers the auditor's questions about the procurement rules ("Can a buyer split a purchase?", "When may a contract be given without bids?"), **only from the official texts**, with quotes the code checks. It explains what the texts say; it never gives legal advice.
 
 ## The texts
-`python tenderlens.py prepare laws` (Windows, once) downloads 9 official pages and keeps their text in `reports/laws/` (about 117,000 words, 917 passages): Government Contracts Regulations · Treasury Board Directive on the Management of Procurement · Canadian Free Trade Agreement ch. 5 · Supply Manual ch. 3 and its annexes · CUSMA ch. 13 · CETA ch. 19 · WTO Agreement on Government Procurement · the CITT procurement inquiries guide. The 9 rules of the rules page (`tools/laws.py`) are always in the index too.
+`python tenderlens.py prepare laws` (Windows, once) downloads 9 official pages and keeps their text in `data/law_text/` (about 117,000 words, 917 passages): Government Contracts Regulations · Treasury Board Directive on the Management of Procurement · Canadian Free Trade Agreement ch. 5 · Supply Manual ch. 3 and its annexes · CUSMA ch. 13 · CETA ch. 19 · WTO Agreement on Government Procurement · the CITT procurement inquiries guide. The 9 rules of the rules page (`tools/laws.py`) are always in the index too.
 
 ## The models: local, through Ollama
 Nothing leaves the computer, no quota.
@@ -14,7 +14,7 @@ Nothing leaves the computer, no quota.
 ollama pull gemma4:e4b        # answers
 ollama pull embeddinggemma    # embeddings for the search
 ```
-`TENDERLENS_LOCAL_MODEL`, `TENDERLENS_EMBED_MODEL` and `OLLAMA_URL` can be set in `.env`. Answers are cached in `reports/local_llm_cache.json`, embeddings in `reports/laws/embeddings.json` (each passage is embedded once), so Replay needs no model.
+`TENDERLENS_LOCAL_MODEL`, `TENDERLENS_EMBED_MODEL` and `OLLAMA_URL` can be set in `.env`. Answers are cached in `knowledge/cache/local_answers.json`, embeddings in `knowledge/cache/law_embeddings.json` (each passage is embedded once), so Replay needs no model.
 
 ## How it works (three steps the code drives)
 A small model is unreliable in a free tool loop, so the code drives the steps (retrieval-augmented generation):

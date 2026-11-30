@@ -1,11 +1,9 @@
 """
 M2 SPEC AUDITOR - the agent.
 
-Reads the specification of ONE tender with two tools and decides how far to
-take each:
-
-    tool 1  brands.brands_without_equivalent       detection level 1
-    tool 2  level2.tight_requirements              detection level 2
+Reads the specification of ONE tender: is a brand required without
+"or equivalent"? The rules (tools/brands.py) find the names and settle the
+clear ones; the M2 agent (agents/m2_agent.py) letters the rest.
 
     from agents.m2_spec_auditor import audit
     audit("cb-258-72766150", online=True, agent=True)
@@ -15,56 +13,27 @@ can see what the agent did and why - not only what it concluded.
 
 ------------------------------------------------------------- the decisions
 
-LEVEL 1 = rules, then the M2 agent. The rules find brand names and clear
+Rules, then the M2 agent. The rules find brand names and clear
 the obvious cases; with `online` they check unknown names on Wikidata (free,
 cached; reachable only from the Windows machine). What they leave open -
 UNRESOLVED names, and their findings - goes to the M2 agent (`agent`),
 which letters each one a-f with a verified quote. Without the agent an
 unresolved name stays unresolved: neither a finding nor a clearance.
-
-LEVEL 2 CONFIDENCE. Measured 2026-10-15 (see level2.py): the peer comparison
-on UNSPSC-6 groups confuses vehicle CLASS with tightness - its top-ranked
-"finding" was a semi-trailer required to carry 29,000 kg against pickup
-trucks. So every level-2 peer finding leaves M2 marked confidence="low",
-with its peer group attached, and the within-document test is reported
-beside it as the level-2 signal that does not depend on peers.
 """
 
 
 import argparse
-import re
 import json
 import sys
 
 from agents.evidence import Evidence, Finding
-from tools import level2
 from tools import names
 from agents import m2_agent
 from tools import brands
 from tools import documents
 
-# Rule results the agent looks at again: the rules' own findings, the names
-# they could not settle, and the rule clearances listed here. Clearances
-# backed by the text ("or equivalent", the general equivalence clause) stay
-# with the rules, and so does the buyer's own equipment: re-checked by the
-# agent, 3 correct clearances (Sellick, Fat Truck x2: "a trailer for
-# transporting a Fat Truck") became false findings. Add "OK_BUYER_EQUIPMENT"
-# to let the agent re-check them. A list the buyer calls approved products
-# (OK_APPROVED_LIST) is a text clearance too; a list of vehicle makes the
-# rules recognise by its shape (OK_MAKE_LIST) is re-checked.
-AGENT_RECHECK = {"OK_MAKE_LIST"}
 
-# Two run choices arrive as parameters (pipeline/settings.py):
-#   on_outage   the agent was asked for but no model answers (quota used,
-#               providers down): "stop" raises AgentUnavailable, so a run
-#               stops cleanly and the next run picks up the tenders not yet
-#               done - a free daily quota then spreads one category over
-#               several days. "keep" falls back to the rules' result (the
-#               eval and the synthetic test use it).
-#   agent_only  for the exam only (tests/m2_eval.py): (reference, name) ->
-#               bool, which candidates the agent sees; the others keep the
-#               rules' result. A tender can hold 50 open names of which one
-#               is labelled. None = every candidate.
+AGENT_RECHECK = {"OK_MAKE_LIST"}
 
 
 class AgentUnavailable(RuntimeError):
@@ -75,14 +44,6 @@ try:
 except Exception:
     pass
 
-# Within-document test: a tender stating at least this share of its numeric
-# requirements as two-sided bands, over at least MIN_REQS requirements.
-# Measured on 2510: 2 of 133 tenders exceed 0.5, the median is 0.0 - so this
-# is rare by construction and worth surfacing when it happens.
-WDOC_SHARE = 0.5
-WDOC_MIN_REQS = 5
-
-
 def _llm_available():
     try:
         from tools import llm
@@ -91,16 +52,15 @@ def _llm_available():
         return False
 
 
-def audit(reference, rows=None, online=False, agent=False, title="",
-          level2_on=True, on_outage="stop"):
+def audit(reference, online=False, agent=False, title="", on_outage="stop"):
     """Audit ONE tender's specification.
 
     online: check names the brand cache does not know on Wikidata (free,
     cached). agent: let the M2 agent letter the names the rules found or
     could not settle (agents/m2_agent.py). title: the notice's title,
-    shown to the agent as what the tender buys. level2_on: False skips
-    level 2. on_outage: see above.
-    Returns a dict with `readable`, `level1`, `level2`, `findings`
+    shown to the agent as what the tender buys. on_outage: "stop" raises
+    AgentUnavailable when no model answers, "keep" keeps the rules' result.
+    Returns a dict with `readable`, `level1`, `findings`
     (normalised, each with a source) and `trace`.
     """
     trace = []
@@ -108,10 +68,10 @@ def audit(reference, rows=None, online=False, agent=False, title="",
     if not docs:
         trace.append("no extracted text for this tender - nothing to read")
         return {"reference": reference, "readable": False, "findings": [],
-                "level1": None, "level2": None, "trace": trace}
+                "level1": None, "trace": trace}
     trace.append(f"read {len(docs)} document(s)")
     l1 = run_level1(reference, online, agent, trace, title, on_outage)
-    return _finish(reference, rows, l1, trace, docs, level2_on)
+    return _finish(reference, l1, trace, docs)
 
 
 def run_level1(reference, online=False, agent=False, trace=None, title="",
@@ -281,23 +241,8 @@ def _check_sources(findings, docs, trace):
                      f"documents - they will not score")
 
 
-def _finish(reference, rows, l1, trace, docs=None, level2_on=True):
-    """Level 2, then every finding normalised with its source."""
-    # ------------------------------------------------------------ level 2
-    if not level2_on:
-        l2 = {"off": True}
-        trace.append("level 2: off (--no-level2)")
-    else:
-        l2 = level2.tight_requirements(reference, rows or [])
-    if l2.get("off"):
-        pass
-    elif l2.get("error"):
-        trace.append(f"level 2: {l2['error']}")
-    else:
-        trace.append(f"level 2: {l2['score']} tight attribute(s) against "
-                     f"peers, {len(l2['insufficient_peers'])} attribute(s) "
-                     f"without enough peers")
-
+def _finish(reference, l1, trace, docs=None):
+    """Every finding normalised with its source."""
     findings = []
     l1 = dict(l1, findings=merge_spellings(l1.get("findings", [])))
 
@@ -320,36 +265,6 @@ def _finish(reference, rows, l1, trace, docs=None, level2_on=True):
             line_no=f.get("line_no"), agent_letter=f.get("agent_letter"),
         ).to_dict())
 
-    for f in (l2.get("findings") or []):
-        findings.append(Finding(
-            kind=f["kind"], level=2, confidence="low",
-            claim=f"'{f['attribute']}' set at {f.get('stated')} against "
-                  f"a peer median of {f['peer_median']} {f.get('unit','')} "
-                  f"(n={f['peer_n']})",
-            detail=f"Peer group is UNSPSC-{level2.LEVEL} - check the peers "
-                   "are the same kind of product.",
-            source=Evidence(file=f.get("file"), where=f.get("section"),
-                            line=f.get("source_line"),
-                            context=f.get("context")),
-        ).to_dict())
-
-    wd = (l2 or {}).get("within_document") or {}
-    if wd.get("requirements", 0) >= WDOC_MIN_REQS and \
-            wd.get("share", 0) >= WDOC_SHARE:
-        findings.append(Finding(
-            kind="within_document_bands", level=2, confidence="low",
-            claim=f"{wd['two_sided']} of {wd['requirements']} numeric "
-                  f"requirements are two-sided bands ({wd['share']:.0%}); "
-                  f"most tenders state none",
-            detail="Needs no peers. Rare by construction - 2 of 133 "
-                   "tenders in 2510 exceed 50%.",
-            # A count over the whole tender has no single line to cite.
-            # M4 treats a finding without a document line as unsourced and
-            # will not let it raise a case on its own - which is right for
-            # a statistic about the document rather than a quote from it.
-            source=Evidence(file=None, where="whole tender", line=None),
-        ).to_dict())
-
     if docs is None:
         docs = documents.tender_documents(reference)
     _check_sources(findings, docs, trace)
@@ -360,7 +275,7 @@ def _finish(reference, rows, l1, trace, docs=None, level2_on=True):
             f"{n['name']} ({n['decided_by']})" for n in drop[:20])
             + (f"; and {len(drop) - 20} more" if len(drop) > 20 else ""))
     return {"reference": reference, "readable": True,
-            "level1": _slim_l1(l1), "level2": _slim_l2(l2),
+            "level1": _slim_l1(l1),
             "findings": findings, "names": names, "trace": trace}
 
 
@@ -402,16 +317,6 @@ def agent_status(agent, trace):
         if t.startswith("--agent asked but no LLM key"):
             return "did not run: no LLM key"
     return "ran (rules cleared everything)"
-
-
-def _slim_l2(l2):
-    if (l2 or {}).get("off"):
-        return {"off": True}
-    if not l2 or l2.get("error"):
-        return {"error": (l2 or {}).get("error")}
-    return {"score": l2["score"], "verdict": l2["verdict"],
-            "insufficient_peers": len(l2["insufficient_peers"]),
-            "within_document": l2["within_document"]}
 
 
 def main():

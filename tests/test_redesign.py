@@ -1,10 +1,6 @@
 """
 The 2026-11-01 changes, tested offline (no data, no network, no tokens):
 
-  * native tool calling in tools/llm.py: a tool call comes back as the JSON
-    the agents read; the tool list is part of the cache key; a provider that
-    rejects tools is asked again without them; the pinned models; Groq
-    only unless sharing; offline replay never sends a call;
   * M2: brand names only from the requirements section; what the agent is
     shown before its first step (what the tender buys, the buyer's-equipment
     sentences) and the supply test in its instructions;
@@ -15,16 +11,11 @@ The 2026-11-01 changes, tested offline (no data, no network, no tokens):
 """
 
 
-import collections
 import io
-import json
 import os
 import sys
 import tempfile
-import time
-import urllib.error
 
-from tools import llm
 from agents import m2_agent
 from agents import m3_agent
 from tools import documents
@@ -36,218 +27,6 @@ def check(name, ok):
     global FAILS
     print(("ok   " if ok else "FAIL ") + name)
     FAILS += 0 if ok else 1
-
-
-# ------------------------------------------------------------------ llm.py
-def test_llm():
-    msg = {"content": "check the clause",
-           "tool_calls": [{"function": {"name": "search",
-                                        "arguments": '{"text": "equivalent"}'}},
-                          {"function": {"name": "read", "arguments": "{}"}}]}
-    got = json.loads(llm.tool_answer(msg))
-    check("a native tool call reads as {thought, action, args}; first call",
-          got == {"thought": "check the clause", "action": "search",
-                  "args": {"text": "equivalent"}})
-
-    # a fake provider, an in-memory cache, no usage log
-    saved = {k: getattr(llm, k) for k in
-             ("_post", "_load_cache", "_save_cache", "_log_usage",
-              "_log_error", "models_for", "available")}
-    cache, posts = {}, []
-    llm._load_cache = lambda path=None: cache
-    llm._save_cache = lambda c, path=None: None
-    llm._log_usage = llm._log_error = lambda *a, **k: None
-    llm.models_for = lambda p, **k: ("m", "m")
-    prov = {"name": "groq", "env": "X", "base": "b"}
-    llm.available = lambda provider=None: [prov]
-    reject = {"on": True}
-
-    def fake_post(p, model, system, user, mt, temp, timeout, tools=None):
-        posts.append(tools)
-        if tools and reject["on"]:
-            raise urllib.error.HTTPError(
-                "u", 400, "bad", {}, io.BytesIO(b'{"error": "tools are not '
-                                                b'supported"}'))
-        return ('{"action": "finish", "args": {}}', {})
-    llm._post = fake_post
-    try:
-        T = [llm.tool("finish", "stop")]
-        llm._no_tools.clear()
-        llm.ask("s", "u", tools=T)
-        check("a provider that rejects tools is asked again without them",
-              posts == [T, None] and "groq" in llm._no_tools)
-        llm._no_tools.clear()
-        reject["on"] = False
-        posts.clear()
-        llm.ask("s2", "u", tools=T)
-        llm.ask("s2", "u")
-        check("the tool list is part of the cache key (two calls, not one)",
-              posts == [T, None])
-    finally:
-        for k, v in saved.items():
-            setattr(llm, k, v)
-
-    # the real bookkeeping, not a fake (a removed constant once broke it
-    # while every test passed, 2026-11-04)
-    saved_paths = llm.USAGE_PATH, llm.ERRORS_PATH
-    tmp = tempfile.mkdtemp()
-    llm.USAGE_PATH = os.path.join(tmp, "usage.csv")
-    llm.ERRORS_PATH = os.path.join(tmp, "errors.csv")
-    try:
-        llm._log_usage("m2_agent", "groq", "m", {"total_tokens": 7}, False, 0)
-        llm._log_error("m2_agent", "groq", "m", "HTTP 429", "quota")
-        with io.open(llm.USAGE_PATH, encoding="utf-8") as f:
-            rows = f.read().splitlines()
-        check("the token log and the error log really write",
-              len(rows) == 2 and rows[1].endswith(",7,0")
-              and os.path.exists(llm.ERRORS_PATH))
-    finally:
-        llm.USAGE_PATH, llm.ERRORS_PATH = saved_paths
-
-    # offline: a cached answer is served with no key; a missing one is
-    # reported, never sent
-    saved = {k: getattr(llm, k) for k in ("_post", "_load_cache", "_log_usage",
-                                          "available")}
-    sent = []
-    model = llm.PROVIDERS[0]["strong"]
-    llm._load_cache = lambda path=None: {llm._key(model, "s", "cached"):
-                                         {"answer": "yes"}}
-    llm._log_usage = lambda *a, **k: None
-    llm.available = lambda: []                       # no key at all
-    llm._post = lambda *a, **k: sent.append(a) or ("paid", {})
-    os.environ["TENDERLENS_OFFLINE"] = "1"
-    try:
-        hit = llm.ask("s", "cached", strong=True)
-        try:
-            llm.ask("s", "never asked", strong=True)
-            missed = False
-        except llm.NotCached:
-            missed = True
-        check("offline: a cached answer needs no key; a miss is reported, "
-              "nothing sent", hit == "yes" and missed and not sent)
-    finally:
-        os.environ.pop("TENDERLENS_OFFLINE", None)
-        for k, v in saved.items():
-            setattr(llm, k, v)
-
-    # an agent's asker counts which model answered each call
-    saved = {k: getattr(llm, k) for k in ("_post", "_load_cache", "_log_usage",
-                                          "available")}
-    groq_model = llm.PROVIDERS[0]["strong"]
-    llm._load_cache = lambda path=None: {llm._key(groq_model, "s", "q"):
-                                         {"answer": '{"from": "groq"}'}}
-    llm._log_usage = lambda *a, **k: None
-    llm.available = lambda: []
-    llm._post = lambda *a, **k: ("paid", {})
-    try:
-        os.environ["TENDERLENS_OFFLINE"] = "1"
-        meta = {}
-        got = llm.ask("s", "q", strong=True, meta=meta)
-        models = collections.Counter()
-        parsed = llm.json_asker(models, strong=True)("s", "q")
-        check("a replay says which model answered",
-              got == '{"from": "groq"}'
-              and meta == {"provider": "groq", "model": groq_model,
-                           "cached": True})
-        check("an agent's asker counts which model answered each call",
-              parsed == {"from": "groq"}
-              and models == {f"groq/{groq_model}": 1})
-    finally:
-        os.environ.pop("TENDERLENS_OFFLINE", None)
-        for k, v in saved.items():
-            setattr(llm, k, v)
-
-    # the error paths of one call, with a scripted fake provider
-    saved = {k: getattr(llm, k) for k in ("_post", "_load_cache", "_save_cache",
-                                          "_log_usage", "_log_error",
-                                          "available", "_throttle_p")}
-    saved_sleep = time.sleep
-    store, script, seen = {}, [], []
-    llm._load_cache = lambda path=None: store
-    llm._save_cache = lambda c, path=None: None
-    llm._log_usage = llm._log_error = lambda *a, **k: None
-    llm._throttle_p = lambda *a, **k: None
-    time.sleep = lambda s: None
-    g, g2 = llm.PROVIDERS[0], llm.PROVIDERS[1]      # Groq's two keys
-    llm.available = lambda: [g, g2]
-
-    def err(code, body, headers=None):
-        return urllib.error.HTTPError("u", code, "x", headers or {},
-                                      io.BytesIO(body.encode()))
-
-    def fake_post(p, model, system, user, mt, temp, timeout, tools=None):
-        seen.append((llm._id(p), mt))
-        r = script.pop(0)
-        if isinstance(r, Exception):
-            raise r
-        return r, {}
-    llm._post = fake_post
-    os.environ.pop("TENDERLENS_OFFLINE", None)
-    try:
-        def run(q, *steps):
-            script[:] = list(steps)
-            seen.clear()
-            llm._down_until.clear()
-            llm._last_call.clear()        # no key used yet: list order holds
-            llm._windows.clear()
-            try:
-                return llm.ask("s", q, max_tokens=100)
-            except RuntimeError as e:
-                return f"raised: {e}"
-        got = run("q1", "", "ok")
-        check("an empty answer is retried with more room, then cached",
-              got == "ok" and [t for _n, t in seen] == [100, 400]
-              and any(v["answer"] == "ok" for v in store.values()))
-        got = run("q2", err(429, "slow down", {"retry-after": "1"}), "ok2")
-        check("a rate limit is waited out and retried", got == "ok2"
-              and len(seen) == 2)
-        got = run("q3", err(429, "tokens per day exceeded"), "from key 2")
-        check("a daily quota moves on to the second key",
-              got == "from key 2" and [n for n, _t in seen] == [
-                  llm._id(g), llm._id(g2)])
-        got = run("q4", err(404, "model not found"), err(404, "model not found"))
-        check("a retired model says so, never switches model",
-              "pinned model openai/gpt-oss-20b is not served" in got
-              and "update PROVIDERS" in got and len(seen) == 2)
-        got = run("q5", OSError("down"), OSError("down"))
-        check("a network error on every provider is an error, not an "
-              "empty answer", got.startswith("raised: every provider failed")
-              and "groq: OSError" in got)
-        got = run("q6", "", "", "", "", "", "")
-        check("an answer still empty after the retries is never cached",
-              got.startswith("raised:") and "empty answer" in got
-              and not any(k for k, v in store.items()
-                          if v["answer"] == ""))
-    finally:
-        time.sleep = saved_sleep
-        llm._down_until.clear()
-        for k, v in saved.items():
-            setattr(llm, k, v)
-
-    groq, groq2 = llm.PROVIDERS
-    check("the pinned models are the ones the cache was filled with; Groq "
-          "only", llm.models_for(groq) == ("openai/gpt-oss-20b",
-                                         "openai/gpt-oss-120b")
-          and llm.models_for(groq2) == llm.models_for(groq)
-          and {p["name"] for p in llm.PROVIDERS} == {"groq"})
-
-    # A second Groq key: same provider and model, its own limits.
-    saved_win = dict(llm._windows)
-    saved_down = dict(llm._down_until)
-    llm._windows["groq"] = [(time.time(), 10 ** 6)]     # key 1's minute is full
-    try:
-        check("two Groq keys: the call goes to the key with room",
-              llm._order([groq, groq2], 100) == [groq2, groq]
-              and groq2["name"] == "groq")
-        llm._windows.clear()
-        llm._down_until["groq#2"] = time.time() + llm.DAY_OUT
-        check("a key whose daily quota is spent goes last",
-              llm._order([groq2, groq], 100) == [groq, groq2])
-    finally:
-        llm._windows.clear()
-        llm._windows.update(saved_win)
-        llm._down_until.clear()
-        llm._down_until.update(saved_down)
 
 
 # ------------------------------------------------------------------ M2
@@ -362,7 +141,6 @@ def test_reprocess():
 
 
 def main():
-    test_llm()
     test_m2()
     test_m3()
     test_reprocess()

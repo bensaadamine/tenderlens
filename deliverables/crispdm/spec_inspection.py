@@ -23,9 +23,9 @@ same group carry comparable numbers.
     python -m deliverables.crispdm.spec_inspection
 
 Writes:
-    reports/spec_inspection.csv                      one row per document
-    reports/spec_inspection_summary.txt              the verdict
-    reports/spec_samples.txt                         real requirement lines
+    results/feasibility_study/spec_inspection.csv                    one row per document
+    results/feasibility_study/spec_inspection_summary.txt            the verdict
+    results/feasibility_study/spec_samples.txt                       real requirement lines
 """
 
 
@@ -39,7 +39,8 @@ import sys
 from collections import Counter, defaultdict
 
 from prepare.extract_text import (MANIFEST, TEXT_DIR, cache_path,
-                                  cached_pages, load_manifest)
+                                  load_manifest, page_count)
+from tools import paths
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -282,7 +283,7 @@ OUT_COLS = [
 def main():
     ap = argparse.ArgumentParser(description="the feasibility study")
     ap.add_argument("--manifest", default=MANIFEST)
-    ap.add_argument("--out", default="reports")
+    ap.add_argument("--out", default=paths.STUDY)
     ap.add_argument("--text-dir", default=TEXT_DIR)
     ap.add_argument("--min-chars-per-page", type=int, default=120,
                     help="below this a PDF is treated as a scan")
@@ -315,7 +316,7 @@ def main():
             continue
         with open(cache, encoding="utf-8", errors="replace") as fh:
             txt = fh.read()
-        pages = cached_pages(cache, path) if kind == "pdf" else 0
+        pages = page_count(txt) if kind == "pdf" else 0
         m = measure(txt)
         out.update({k: v for k, v in m.items() if not k.startswith("_")})
         out["pages"] = pages
@@ -453,7 +454,7 @@ def main():
     # applied to the whole group. A 30%-readable group of 460 beats a
     # 70%-readable group of 40.
     counts = {}
-    cpath = os.path.join(args.out, "category_counts.json")
+    cpath = paths.CATEGORY_COUNTS
     if os.path.exists(cpath):
         with open(cpath, encoding="utf-8") as f:
             counts = json.load(f)
@@ -478,7 +479,7 @@ def main():
             f"{(proj if proj is not None else 0):10,}  "
             f"{'PASS' if good else 'FAIL'}   {labels.get(c, '')}")
     if not usable:
-        say("\n  (no reports/category_counts.json - re-run 02 to get the"
+        say("\n  (no data/category_counts.json - re-run 02 to get the"
             " projection; judged on the sample alone)")
 
     scan_share = vc.get("SCANNED", 0) / float(tot)

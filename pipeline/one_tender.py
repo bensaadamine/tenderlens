@@ -3,7 +3,7 @@ ONE TENDER - the four components on one tender.
 
 run_one(ref) is the chain for ONE tender; pipeline/stream.py calls it for
 every new tender against the knowledge base (the normal way to run the
-system); tools/report.py writes the ranked queue (HTML, CSV, JSON).
+system).
 
 From the command line, one tender with every agent's reasoning:
 
@@ -12,14 +12,13 @@ From the command line, one tender with every agent's reasoning:
 ---------------------------------------------------------------- the chain
 
     M1 screen(notice)  ->  route + signals         (notice only, free)
-    M2 audit(spec)     ->  level 1 + level 2       (documents)
+    M2 audit(spec)     ->  brands, no equivalent   (documents)
     M3 investigate     ->  award, buyer->supplier  (award notices)
     M4 build_case      ->  alert / watch / close   (fuses, verifies, scores)
 
 Each component works on one tender; batching belongs to the tools, so
 the shared data - notices, awards - is loaded once here and handed to each
-component. Level 2's peers come from the knowledge base
-(pipeline/stream.py: the run builds them; with_peers for one tender).
+component.
 """
 
 
@@ -27,7 +26,6 @@ import argparse
 import sys
 import time
 
-from tools import brands
 from agents import m1_screener
 from agents import m2_spec_auditor
 from agents import m3_investigator
@@ -42,7 +40,7 @@ except Exception:
     pass
 
 def load_shared(verbose=True):
-    """(notices, method windows, level-2 peers - none yet, awards)."""
+    """(notices, method windows, awards)."""
     t = time.time()
     notices = m1_screener.load_notices()
     wstats = m1_screener.method_windows(notices)
@@ -52,7 +50,7 @@ def load_shared(verbose=True):
     if verbose:
         print(f"awards: "
               f"{'%s rows' % format(graph['rows'], ',') if graph else 'NOT LOADED (run m3_investigator.py --fetch)'}")
-    return notices, wstats, [], graph
+    return notices, wstats, graph
 
 
 # Notice types that never lead to a contract (a market survey, or a list of
@@ -82,11 +80,6 @@ def no_contract_reason(row):
     return None
 
 
-# Which tenders are audit cases (user decision 2026-11-21): only a tender
-# that was AWARDED (its row in the award file) and whose DOCUMENTS we hold
-# goes through M1-M4 and can reach the queue. Decided from the notice row,
-# the award file and the list of extracted files - before any text is read
-# or any model is asked. The others are only recorded:
 GATE = {
     "process": "awarded, with documents: an audit case",
     "not_audit": "not an audit case",          # cancelled, RFI, supply arrangement
@@ -97,7 +90,6 @@ GATE = {
 
 
 def gate(ref, row, graph):
-    """(one of GATE, why). Cheap: no text is read."""
     why = no_contract_reason(row)
     if why == "the tender is still open":
         return "still_open", why
@@ -121,18 +113,13 @@ AGENT_DOWN = (m2_spec_auditor.AgentUnavailable,
 
 
 def run_one(ref, shared, s=None):
-    """The four components on one tender, with one run's settings
-    (pipeline/settings.py; default: rules only). s.m4_checks: None (M4
-    rules only), "fixed" (M4's checks before ranking a case with a brand
-    finding, agents/m4_checks.py)."""
     s = s or Settings()
-    notices, wstats, rows, graph = shared
+    notices, wstats, graph = shared
     m1 = m1_screener.screen(ref, notices, wstats)
     why_none = no_contract_reason(notices.get(ref))
     if m1.get("documents"):
-        m2 = m2_spec_auditor.audit(ref, rows=rows, online=s.online,
-                                   agent=s.agent, title=m1.get("title", ""),
-                                   level2_on=s.level2,
+        m2 = m2_spec_auditor.audit(ref, online=s.online, agent=s.agent,
+                                   title=m1.get("title", ""),
                                    on_outage=s.on_outage)
     else:
         m2 = {"reference": ref, "readable": False, "findings": [],
@@ -185,10 +172,7 @@ def main():
     a = ap.parse_args()
     s = Settings.from_args(a)
 
-    from pipeline import stream      # here: stream imports this module
     shared = load_shared()
-    if s.level2:                     # peers: the knowledge base as it is now
-        shared = stream.with_peers(shared, a.tender)
     try:
         c = run_one(a.tender, shared, s)
     except AGENT_DOWN as e:

@@ -36,7 +36,7 @@ What stays in CODE, never left to the model:
   * a split the agent never backs with such a quote ends as "unclear";
   * a "split" ranks a WATCH, never an alert: the award file cannot show
     intent, the auditor opens the files;
-  * every verdict is stored (reports/splits/verdicts.csv) and never asked
+  * every verdict is stored (knowledge/splits/verdicts.csv) and never asked
     again; the auditor's verdict (from the auditor's page) decides the
     route.
 
@@ -59,6 +59,7 @@ from typing import TypedDict
 
 from agents import agent_loop
 from tools import names
+from tools import paths
 
 csv.field_size_limit(10_000_000)
 try:
@@ -66,9 +67,9 @@ try:
 except Exception:
     pass
 
-AWARDS = os.path.join("data", "awards.csv")
-OUT_DIR = os.path.join("reports", "splits")
-VERDICTS = os.path.join(OUT_DIR, "verdicts.csv")
+AWARDS = paths.AWARDS
+OUT_DIR = paths.SPLIT_RUNS
+VERDICTS = paths.SPLIT_VERDICTS
 VERDICT_COLS = ["group", "verdict", "reason", "quote", "decided_by", "date"]
 LIMIT = 25_000          # goods, Government Contracts Regulations s. 6(b)(i)
 WINDOW_DAYS = 30

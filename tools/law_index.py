@@ -16,7 +16,7 @@ DEFAULT: hybrid when embeddings exist, else keywords (user decision
 8, meaning 14, hybrid 13; MRR 0.25 / 0.70 / 0.53. Hybrid keeps the exact
 terms (article numbers, "B3000T") that meaning alone can miss.
 
-Corpus: the texts `python tenderlens.py prepare laws` wrote to reports/laws/
+Corpus: the texts `python tenderlens.py prepare laws` wrote to data/law_text/
 (official regulations, directive, trade agreements, Supply Manual), plus
 the rules the system checks (tools/laws.py), so the index is never empty.
 
@@ -39,8 +39,9 @@ import re
 from collections import Counter
 
 from tools import laws, names
+from tools import paths
 
-TEXT_DIR = os.path.join("reports", "laws")
+TEXT_DIR = paths.LAW_TEXT
 PASSAGE_WORDS = 180
 K1, B = 1.5, 0.75
 RRF_K = 60              # the usual constant of Reciprocal Rank Fusion

@@ -35,7 +35,7 @@ A goods contract may be given to a supplier without bids only if it is **$25,000
 - The groups, every number and every date; the model never computes.
 - `split` needs a **quote found word for word in two or more of the group's own titles or descriptions**, and **specific to these contracts**: found in fewer than 1 in 10 of the same buyer and supplier's other contracts. Otherwise it is refused and the model is told why. A split the agent never backs with such a quote ends as **unclear** (code).
 - A `split` routes to **watch, never alert**: the award file cannot show intent; the auditor opens the files.
-- Every verdict is stored in `reports/splits/verdicts.csv` and never asked again. **The auditor's verdict decides the route.**
+- Every verdict is stored in `knowledge/splits/verdicts.csv` and never asked again. **The auditor's verdict decides the route.**
 
 ## On the auditor's page
 It runs at the end of every update (`python tenderlens.py update`, the page's **Get new tenders**), on the fresh award file: the agent judges only the groups it has not judged yet; `--rules-only` leaves it out. Groups a rule or the agent calls split appear in **To decide**, with the cases. The **Split purchases** page (link on **Families**, no run button) shows each group as a table of its contracts (date, amount, title, contract number), the rules', the agent's and the auditor's verdict, the agent's reason and steps, and **Split** / **Separate** buttons.
@@ -54,7 +54,7 @@ python tenderlens.py splits                                   # groups + rules
 python tenderlens.py splits --agent --labels tests/split_labels.csv   # + agent (Groq)
 python tenderlens.py splits --agent --redo --labels tests/split_labels.csv   # ask again on every group
 python tenderlens.py splits --families 5610                   # one family
-python tenderlens.py splits --export reports/splits/to_label.md       # groups only, for labelling
+python tenderlens.py splits --export results/splits/to_label.md       # groups only, for labelling
 ```
 
 ## Known limits

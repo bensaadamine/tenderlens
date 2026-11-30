@@ -42,16 +42,20 @@ agents/                m1_screener.py, m2_spec_auditor.py + m2_agent.py, m3_inve
                        agent_loop.py (the loop agents 1–3 share), evidence.py (what M2 and M3 hand to M4)
 tools/                 documents.py, sections.py, brands.py (brand rules), wikidata.py, names.py (how names are
                        compared), llm.py (Groq), local_llm.py (Ollama: answers, embeddings), laws.py (the rules
-                       of law), law_index.py (search over the law texts), level2.py (dormant), report.py
-prepare/               data preparation: profile → docs → text → labels; laws (the official law texts)
+                       of law), law_index.py (search over the law texts), paths.py (where every file is)
+prepare/               data preparation: profile → docs → text (with OCR); laws (the official law texts)
 interface/             the auditor's page (app.py, data.py, jobs.py, static/)
 deliverables/crispdm/  the report's data-understanding work: eda.py (figures), spec_inspection.py (the first
                        study: do the documents carry specifications? not part of the system)
-tests/                 offline tests (test_*.py), evaluations (m2_eval.py, synth_rig.py, law_eval.py), labels
+tests/                 offline tests (test_*.py), evaluations (m2_eval.py, law_eval.py), labels
 docs/agents/           one page per component; docs/DECISIONS.md (the numbered decisions the code cites);
                        docs/PLAN.md (what is done, what is left)
-data/                  not in git: tenders.csv, awards.csv, documents, law pages
-reports/               not in git: extracted text, knowledge bases, queues, caches, runs
+data/                  not in git: what we download and extract - notices, awards, documents and their text,
+                       law pages and their text
+knowledge/             not in git: what the system keeps - knowledge bases (kb/), split verdicts,
+                       supplier spellings, caches of model answers (cache/), logs (logs/)
+results/               not in git: what we show - demo runs, M2 evaluation, law search, split runs,
+                       the unseen-family test, the feasibility study
 ```
 
 Everything starts from `python tenderlens.py <command>` (`-h` for the list); it always works from the repository root. Folders are normal Python packages (`from tools import brands`); a single module runs with `python -m tools.brands ...` from the root.
@@ -61,7 +65,8 @@ Everything starts from `python tenderlens.py <command>` (`-h` for the list); it 
 ## Setup
 
 ```bash
-pip install -r requirements.txt     # requests, pdfminer.six, langgraph, fastapi, uvicorn
+pip install -r requirements.txt     # requests, pdfminer.six, pymupdf, rapidocr-onnxruntime, openpyxl,
+                                    # langgraph, fastapi, uvicorn
 ```
 
 No `pandas` needed: the pipeline is the standard library plus those packages.
@@ -72,7 +77,7 @@ No `pandas` needed: the pipeline is the standard library plus those packages.
 
 **Offline.** `python tenderlens.py --offline <command>` takes model answers from the caches only: a missing one is reported, never paid, and no key is needed.
 
-**Network is needed only on Windows**: downloads (`prepare profile`, `prepare docs`, `prepare laws`, `awards --fetch`), Wikidata (`--online`), Groq (`--agent`, `--m3-agent`, `--m4-checks`, `splits --agent`, `prepare labels`).
+**Network is needed only on Windows**: downloads (`prepare profile`, `prepare docs`, `prepare laws`, `awards --fetch`), Wikidata (`--online`), Groq (`--agent`, `--m3-agent`, `--m4-checks`, `splits --agent`).
 
 ---
 
@@ -85,31 +90,25 @@ python tenderlens.py demo               # Windows, online: the first run fills t
 python tenderlens.py demo --offline     # anywhere: replays from the caches, no network
 ```
 
-Writes `reports/demo/<stamp>/summary.txt` (the table) and one queue page per setup.
+Writes `results/demo/<stamp>/summary.txt` (the table).
 
 First time, for one category (example 2510, motor vehicles):
 
 ```bash
 python tenderlens.py prepare profile                  # notices feed (reuses data/tenders.csv)
 python tenderlens.py prepare docs --only 2510 --per-cat 0
-python tenderlens.py prepare text                     # extract text -> reports/text/
+python tenderlens.py prepare text                     # extract text (OCR for scans) -> data/text/
 python tenderlens.py awards --fetch                   # award notices, once
-python tenderlens.py run --group 2510 --install --online                          # the base: oldest 70%, rules only
-python tenderlens.py run --group 2510 --online --agent --m3-agent --m4-checks    # the newest 30%, hybrid
+python tenderlens.py run --group 2510 --online        # its past tenders, rules only (free)
 ```
 
-Then open the auditor's page (`python tenderlens.py serve`); each run also writes `reports/kb/2510/batches/<date>_queue.html`.
+Then open the auditor's page (`python tenderlens.py serve`). From then on, the weekly update reads each new tender with the agents.
 
 **Which tenders are processed.** Only a tender that was **awarded** (it has a row in the award file) and **whose documents we hold** goes through M1–M4 and can reach the queue. A cheap check decides it first, from the notice and the award file, before any text is read. The others are only recorded: cancelled tenders, requests for information and supply arrangements are not audit cases; open tenders are checked again on every run; a tender that closed with documents but **no award found** goes on the family's **Award not found** list, for the inspector to check the award by hand (sorted by date, or with the tenders where the rules find a required brand first). When its award appears in the file, the next run processes it. An award found by solicitation number counts only if its title shares a word with the tender's: buyers reuse their numbers.
 
-**Knowledge base: installation, then new tenders.** A category's base is started once with its **oldest 70%** of tenders (by publication date), **rules only** — no model, 0 tokens. The newest 30% then play the new tenders: they go through the **hybrid chain** (agents included), as every later tender will, and the base grows with them.
+**The knowledge base** of a family (`knowledge/kb/<family>/`) is its history: every tender read, its case, and where it is now - in the base (closed), in quarantine (alert or watch, waiting for the auditor), or in the trash. A family's first run reads its past tenders with the **rules only** (free); every new tender after that goes through the agents.
 
-```bash
-python tenderlens.py run --group 2510 --install --online   # once: the oldest 70%, rules only
-python tenderlens.py run --group 2510 --online --agent --m3-agent --m4-checks   # the rest
-```
-
-**Weekly update** — one command downloads the latest notices, awards and documents, installs any category that has no base yet, then runs only the tenders not yet in each base, with the agents (`--rules-only` leaves them out), and ends with the split-purchase check on the fresh award file (the agent judges only new groups; `--no-splits` skips it). The download is skipped when it was already done today. On the page, **Get new tenders** first asks which families to read (only they use quota), then shows the update as a track of steps: grey waiting, yellow running ("reading new tender 3 of 9"), green done with its result, red with the problem in plain words and what to do (**Continue with rules only** when the quota is spent, **Try again** otherwise); the commands' output is folded under Details:
+**Weekly update** — one command downloads the latest notices, awards and documents, then runs only the tenders not yet in each base (a family read for the first time: its past tenders, rules only), with the agents (`--rules-only` leaves them out), and ends with the split-purchase check on the fresh award file (the agent judges only new groups; `--no-splits` skips it). The download is skipped when it was already done today. On the page, **Get new tenders** first asks which families to read (only they use quota), then shows the update as a track of steps: grey waiting, yellow running ("reading new tender 3 of 9"), green done with its result, red with the problem in plain words and what to do (**Continue with rules only** when the quota is spent, **Try again** otherwise); the commands' output is folded under Details:
 
 ```bash
 python tenderlens.py update                    # every category with a base; --groups to choose
@@ -118,7 +117,7 @@ python tenderlens.py update                    # every category with a base; --g
 A broken download never replaces the current file; the replaced one is kept in `data/previous/`. To run it every Monday at 08:00 on Windows (once, in a command prompt):
 
 ```bat
-schtasks /Create /SC WEEKLY /D MON /ST 08:00 /TN TenderLens-update /TR "cmd /c cd /d C:\Users\bensa\dev\tenderlens && python tenderlens.py update >> reports\update.log 2>&1"
+schtasks /Create /SC WEEKLY /D MON /ST 08:00 /TN TenderLens-update /TR "cmd /c cd /d C:\Users\bensa\dev\tenderlens && python tenderlens.py update >> knowledge\logs\update.log 2>&1"
 ```
 
 | flag | effect |
@@ -127,13 +126,9 @@ schtasks /Create /SC WEEKLY /D MON /ST 08:00 /TN TenderLens-update /TR "cmd /c c
 | `--agent` | the M2 agent letters every brand candidate a–f with a quote (LLM) |
 | `--m3-agent` | the M3 agent decides which spellings of the winner are the same company (LLM) |
 | `--m4-checks` | before ranking a case with a brand finding, M4 sends each finding back to the M2 agent and the winner's spellings to the M3 agent, in a fixed order (LLM) |
-| `--install` | start a category's base: its oldest 70% of tenders, rules only (refuses the agents and an existing base) |
 | `--reprocess REF… / quarantine / all` | run tenders again with today's code (auditor-judged tenders are kept) |
-| `--queue [STAMP]` | rebuild a queue from the case log |
-| `--until YYYY-MM-DD` | only tenders published up to that date |
-| `--no-level2` | skip level 2 (numbers compared with peer tenders): dormant today, never changes a route. Also on `tender` and `demo` |
 | `--status` | what is in the knowledge base |
-| `--feedback` | apply the auditor's verdicts from `reports/kb/<group>/feedback.csv` |
+| `--feedback` | apply the auditor's verdicts from `knowledge/kb/<group>/feedback.csv` |
 
 One tender, with every agent's reasoning: `python tenderlens.py tender cb-425-92729935`
 
@@ -142,9 +137,9 @@ One tender, with every agent's reasoning: `python tenderlens.py tender cb-425-92
 **Split purchases** (award file only, every goods category): `python tenderlens.py splits` (groups and the rules' verdict) · `splits --agent --labels tests/split_labels.csv` (with the agent, compared with blind labels).
 
 Tests (no data, no network): `python tenderlens.py test` runs every `tests/test_*.py`; one alone: `python -m tests.test_agents`.
-Measurements: `python tenderlens.py eval synth --run` (synthetic rigged tenders over 6 families; each run in its own folder `reports/synth/families/runs/<stamp>/`; `--review` lists the bases' "equivalent" lines to check by hand) · `python tenderlens.py eval m2 [--agent --online] [--split tuning|holdout|sample]` (M2 against labelled names: tuning, held-out, and a random sample of 102 real tenders).
+Measurements: `python tenderlens.py eval m2 [--agent --online] [--split tuning|holdout|sample]` (M2 against labelled names: tuning, held-out, and a random sample of 102 real tenders).
 
-**Long runs** (agents over a whole category) are done **once, at the end of a category** — not after each fix. Fixes are checked offline on the affected tenders and on the synthetic set.
+**Long runs** (agents over a whole category) are done **once, at the end of a category** — not after each fix. Fixes are checked offline on the affected tenders, the demo and the held-out names.
 
 ---
 
@@ -160,10 +155,10 @@ A top bar leads to four places.
 - **To decide:** every flagged purchase in one list, most serious first: cases from every family, and split purchases waiting for your verdict.
 - **Case:** the tender's own words, marked as with a highlighter, opening the document at that line; the rule each reason rests on; the brand names checked and who settled each; your verdict (Mark clean / Confirm); **Move to trash**; how each component reached it (folded).
 - **Families:** one row per family: to review, confirmed, cleared, awards not found (check by hand), all tenders; recent commands with their live output.
-- **Trash:** tenders taken out. Their requirements leave the knowledge base at once (later tenders are no longer compared with them), they leave the queues, and runs skip them. **Restore** puts one back where it was; **Delete forever** erases its lines (one "deleted" line stays in the register so the next run does not read it again).
+- **Trash:** tenders taken out. They leave the queues, and runs skip them. **Restore** puts one back where it was; **Delete forever** erases its lines (one "deleted" line stays in the register so the next run does not read it again).
 - **Split purchases** (link on Families; new possible splits also appear in To decide): every group under the $25,000 limit as a table of contracts, the rules', the agent's and your verdict; **Split** / **Separate**. Checked by every update; no run button.
 - **Rules:** a question box (the rules assistant) and the rules of law behind each signal, with their sources.
-- **How it works:** the four agents (what each decides, its tools, what the code keeps, what was measured), with links to agent activity and the synthetic test.
+- **How it works:** the four agents (what each decides, its tools, what the code keeps, what was measured), with a link to agent activity.
 
 Fonts (Atkinson Hyperlegible Next for the interface, Source Serif 4 for documents and laws, IBM Plex Mono for raw text; SIL Open Font License) are bundled in `interface/static/fonts/`, so the page works offline.
 
@@ -188,7 +183,7 @@ One line per case in `feedback.csv` (`reference,verdict,note,reviewer,date`), th
 
 ## Where things stand (2026-11-25)
 
-Six families, each with a base (oldest 70%, rules) and its newest 30% read with the agents:
+Six families, each with its history (read by the rules) and its new tenders read with the agents:
 
 | family | cleared, in the base | to review | award not found |
 |---|---|---|---|
@@ -202,10 +197,9 @@ Six families, each with a base (oldest 70%, rules) and its newest 30% read with 
 - **Two cases to review.** 2510: an Axis camera required with no equivalent (probably real). 4111: blood-alcohol kits (false: six containers approved by law; the rules now clear it, the case closes at its next online run).
 - **Real lock-ins are rare.** In 102 tenders drawn at random (17 per family), 2 by reading the requirements. The rules raise one of them for the agent ("approved distributor of Applied Test Systems"); the other names a model by part number only.
 - **Spec auditor on the held-out names** (never used for tuning): 36 of 37 right, 8 of 8 lock-ins found, 1 false finding (Conviron, the buyer's own equipment, called a lock-in) - online run 2026-11-29.
-- **Synthetic test (6 families, 148 rigged copies):** the brand is found in 83 (56%, offline), 0 false alarms on the 111 copies that should close.
 - **Split purchases:** 15 groups in all goods, blind labels 2 split, 10 separate, 3 unclear. Rules alone: 10 of 15, 3 false splits. Agent (first run): 9 of the 12 it decided, 2 false splits; the quote check stopped 2 more. Its two errors quoted generic phrases ("Office Seating"), so a split quote must now be specific to the group; to re-run.
 - **General rules added from measured errors:** furniture call-ups flagged on deadline + "no trade agreement"; French words and measurements read as brands; equivalents accepted in other words; awards matched by a reused solicitation number; lists the buyer calls approved products.
-- **Dropped, with reasons:** contract value growth (the award file keeps one row per contract, old values overwritten); complaints to the trade tribunal as ground truth (about 70 a year for all federal purchasing, too few in our families: future work); level 2, the comparison with peer tenders (dormant: few product groups have 8 comparable tenders).
+- **Dropped, with reasons:** contract value growth (the award file keeps one row per contract, old values overwritten); complaints to the trade tribunal as ground truth (about 70 a year for all federal purchasing, too few in our families: future work); level 2, the comparison of numbers with peer tenders (built, measured, found nothing in 803 cases: removed 2026-11-30); the synthetic test (brands planted mechanically in copies of tenders: an upper bound, hard to defend, removed 2026-11-30 - the real labelled sets measure better).
 
 ---
 

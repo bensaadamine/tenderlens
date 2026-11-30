@@ -31,6 +31,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 
 import requests
+from tools import paths
 
 csv.field_size_limit(10_000_000)
 
@@ -125,8 +126,8 @@ def quantiles(vals):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--tenders", default="data/tenders.csv")
-    ap.add_argument("--out", default="reports")
+    ap.add_argument("--tenders", default=paths.TENDERS)
+    ap.add_argument("--out", default=paths.DATA)
     ap.add_argument("--min-usable", type=int, default=30)
     args = ap.parse_args()
 

@@ -27,7 +27,7 @@ What stays in CODE, never left to the model:
     ("CANADA", "GROUP"...). A joint venture is never the same as a partner.
   * the counts (shares, buyers) are computed by m3_investigator from the
     decisions; the model never produces a number.
-  * every decision is stored in reports/supplier_aliases.csv with its
+  * every decision is stored in knowledge/supplier_spellings.csv with its
     reason; a row the auditor writes (decided_by = auditor) wins, and a
     pair already decided is never asked again.
 
@@ -46,8 +46,9 @@ import time
 from typing import TypedDict
 
 from agents import agent_loop
+from tools import paths
 
-ALIASES = os.path.join("reports", "supplier_aliases.csv")
+ALIASES = paths.SUPPLIER_SPELLINGS
 ALIAS_COLS = ["winner", "name", "verdict", "reason", "decided_by", "date"]
 MAX_STEPS = 6
 MAX_CANDIDATES = 12      # spellings offered per winner (closest first)

@@ -8,8 +8,8 @@ rules assistant: no key, no quota, nothing leaves the machine.
 
 Settings (environment or .env): TENDERLENS_LOCAL_MODEL (default gemma4:e4b),
 TENDERLENS_EMBED_MODEL (default embeddinggemma), OLLAMA_URL (default
-http://localhost:11434). Answers are cached in reports/local_llm_cache.json,
-embeddings in reports/laws/embeddings.json, so a replay needs no model.
+http://localhost:11434). Answers are cached in knowledge/cache/local_answers.json,
+embeddings in knowledge/cache/law_embeddings.json, so a replay needs no model.
 """
 
 import hashlib
@@ -20,9 +20,10 @@ import urllib.error
 import urllib.request
 
 from tools.llm import load_dotenv
+from tools import paths
 
 load_dotenv()                     # TENDERLENS_LOCAL_MODEL / OLLAMA_URL in .env
-CACHE = os.path.join("reports", "local_llm_cache.json")
+CACHE = paths.LOCAL_LLM_CACHE
 TIMEOUT = 180
 
 
@@ -134,7 +135,7 @@ def ask_json(system, user, cache_only=False, num_ctx=8192, schema=None):
 
 
 # ------------------------------------------------------------ embeddings
-EMBED_CACHE = os.path.join("reports", "laws", "embeddings.json")
+EMBED_CACHE = paths.EMBEDDINGS
 EMBED_BATCH = 32
 
 

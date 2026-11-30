@@ -2,7 +2,7 @@
 ONE RUN'S CHOICES - made once by the command, then passed down.
 
 The pipeline holds them here; each component receives the ones it needs as
-plain parameters (m2_spec_auditor.audit(..., level2_on=, on_outage=)), so a
+plain parameters (m2_spec_auditor.audit(..., agent=, on_outage=)), so a
 function's signature shows what it depends on. Nothing sets a variable inside
 another module.
 
@@ -24,7 +24,6 @@ class Settings:
     agent: bool = False       # the M2 agent letters the brand names left open
     m3_agent: bool = False    # the M3 agent decides which spellings are the winner's
     m4_checks: Optional[str] = None  # M4's checks: None or "fixed"
-    level2: bool = True       # level 2: numbers against peer tenders (dormant)
     on_outage: str = "stop"   # no model answering: "stop" the run (the next run
     #                           resumes there) or "keep" the rules' result
 
@@ -32,7 +31,7 @@ class Settings:
     def from_args(cls, a, **kw):
         """From a command's arguments (add_args); kw overrides."""
         return cls(online=a.online, agent=a.agent, m3_agent=a.m3_agent,
-                   m4_checks=a.m4_checks, level2=not a.no_level2, **kw)
+                   m4_checks=a.m4_checks, **kw)
 
 
 def add_args(ap):
@@ -50,6 +49,3 @@ def add_args(ap):
                     help="before ranking a case with a brand finding, M4 "
                          "sends the finding back to the M2 agent and the "
                          "winner's spellings to the M3 agent (LLM, Windows)")
-    ap.add_argument("--no-level2", action="store_true",
-                    help="skip level 2 (numbers against peer tenders; "
-                         "dormant): no numbers extracted, none compared")

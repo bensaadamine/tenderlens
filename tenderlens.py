@@ -10,15 +10,15 @@ TENDERLENS - the one command. Every part of the system starts here.
     python tenderlens.py serve                     the auditor's page (to decide, families,
                                                    rules, how it works)
     python tenderlens.py test                      every offline test (no data, no network)
-    python tenderlens.py eval m2|synth|laws [...]  the measurements
+    python tenderlens.py eval m2|laws [...]  the measurements
     python tenderlens.py update [--groups 2510,4110]
                                                    download the latest notices, awards
                                                    and documents, then run the new
-                                                   tenders (rules only)
+                                                   tenders with the agents
     python tenderlens.py awards --fetch            download the award notices (once)
     python tenderlens.py splits [--agent]          purchases split under the $25,000 limit
                                                    (award file only; agent 3)
-    python tenderlens.py prepare profile|docs|text|labels [...]
+    python tenderlens.py prepare profile|docs|text|laws [...]
                                                    data preparation, in that order
     python tenderlens.py prepare laws              the law texts for the rules assistant
     python tenderlens.py ask "question" [--offline] the rules assistant, in a terminal
@@ -30,7 +30,7 @@ TENDERLENS - the one command. Every part of the system starts here.
 Add -h after any command for its options. A single module also runs on its
 own from the repository root: python -m tools.brands --tender <ref>
 
-The command always works from the repository root (data/ and reports/ are
+The command always works from the repository root (data/, knowledge/ and results/ are
 read and written there), whatever folder it is started from.
 """
 
@@ -54,12 +54,10 @@ COMMANDS = {
     "llm": "tools.llm",
 }
 EVALS = {"m2": "tests.m2_eval", 
-         "synth": "tests.synth_rig",
          "laws": "tests.law_eval"}
 PREPARE = {"profile": "prepare.profile_tenders", 
            "docs": "prepare.fetch_docs",
            "text": "prepare.extract_text", 
-           "labels": "prepare.attribute_map",
            "laws": "prepare.fetch_laws"}
 
 

@@ -1,7 +1,7 @@
 """
 CANADA - STEP 2: download the specification attachments.
 
-Scope comes from reports/selected_unspsc4.json (written by 01). This script
+Scope comes from data/selected_unspsc4.json (written by 01). This script
 re-counts usable tenders per UNSPSC-4 group, takes the TOP N groups by that
 count, samples tenders inside each, and downloads their attachments.
 
@@ -25,7 +25,7 @@ Run:
 
 Writes:
     data/docs/<unspsc4>/<reference>/<file>
-    reports/docs_manifest.csv      one row per attachment URL
+    data/docs_manifest.csv         one row per attachment URL
 """
 
 
@@ -42,6 +42,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
+from tools import paths
 
 csv.field_size_limit(10_000_000)
 
@@ -389,10 +390,10 @@ def fetch_one(sess, meta, url, index, out_root, args, man, stats):
 # ------------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--tenders", default="data/tenders.csv")
-    ap.add_argument("--scope", default="reports/selected_unspsc4.json")
-    ap.add_argument("--out", default="data/docs")
-    ap.add_argument("--manifest", default="reports/docs_manifest.csv")
+    ap.add_argument("--tenders", default=paths.TENDERS)
+    ap.add_argument("--scope", default=paths.SCOPE)
+    ap.add_argument("--out", default=paths.DOCS)
+    ap.add_argument("--manifest", default=paths.DOCS_MANIFEST)
     ap.add_argument("--only", default="",
                     help="fetch ONLY these UNSPSC-4 groups (comma separated), "
                          "ignoring --scope and --top. Depth-first on one good "

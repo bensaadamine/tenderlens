@@ -26,19 +26,15 @@ documents, and add nothing to a case that does not.
 WHAT CAN RAISE AN ALERT. Only a verified LEVEL-1 finding - a brand named
 without "or equivalent", which is a concrete departure from CFTA/CETA's
 functional-specification duty, quoted from the tender. Everything else can
-make a case worth WATCHING but not, on its own, an alert:
-
-  * notice signals (ACAN, a limited-tendering reason) are things the buyer
-    DECLARED; the question they raise is whether the justification holds,
-    which is a review, not a hidden finding.
-  * level-2 findings are measured unreliable on this corpus (level2.py: the
-    top peer "finding" was a semi-trailer compared with pickup trucks), so
-    they are low confidence by construction.
+make a case worth WATCHING but not, on its own, an alert: notice signals
+(ACAN, a limited-tendering reason) are things the buyer DECLARED; the
+question they raise is whether the justification holds, which is a review,
+not a hidden finding.
 
 ------------------------------------------------------------- the weights
 
 UNCALIBRATED. Calibrating them needs real ground truth (decision 7): the
-synthetic rigged tenders measure recall, but real complaints and
+labelled names measure the brand finding, but real complaints and
 cancellations - what would prove relevance - are not collected yet.
 They are an ordering, chosen so the logic above holds, and they are in one
 table so that calibrating them later is one edit. Do not quote a score as a
@@ -59,19 +55,16 @@ WEIGHTS = {
     "limited_tendering_method": 2,
     "short_window": 1,
     "no_trade_agreement": 1,
-    # level 2 - low confidence, see level2.py
-    "narrow_band": 1,
-    "extreme_threshold": 1,
-    "within_document_bands": 1,
     # M3 - context only (decision 4)
     "recurring_supplier": 1,
     "dependent_supplier": 2,
 }
 # Repetition is not corroboration: five lock-in brands in one spec is one
 # buyer's drafting habit, not five independent reasons.
-CAPS = {"brand_without_equivalent": 2, "level2": 2}
+CAPS = {"brand_without_equivalent": 2}
 
 ALERT = 5
+ROUTE_ORDER = {"alert": 0, "watch": 1, "close": 2}   # most serious first
 # What the buyer DECLARES on the notice: an advance award notice, a limited
 # tendering method. User decision 2026-10-19: alone, these rank a
 # case but never put it in the queue - measured on 4110, an ACAN alone sent
@@ -96,9 +89,6 @@ NATURE = {
     "no_trade_agreement": "Context",
     "brand_without_equivalent": "Found in the documents",
     "brand_matches_winner": "Found in the documents + award",
-    "narrow_band": "Low-confidence comparison",
-    "extreme_threshold": "Low-confidence comparison",
-    "within_document_bands": "Low-confidence comparison",
     "recurring_supplier": "Award history",
     "dependent_supplier": "Award history",
 }
@@ -106,8 +96,7 @@ NATURE = {
 
 def plain_text(c, award=None):
     """One plain sentence for a claim, for a reader who is not us."""
-    k, s = c["kind"], c.get("source") or {}
-    ev = str(s.get("line") or "").strip()
+    k = c["kind"]
     who = (award or {}).get("supplier") or "a supplier it named"
     if k == "acan":
         return (f"The buyer announced in advance that it would give this "
@@ -141,7 +130,6 @@ WATCH = 2
 # text, M1 and M3 copied them by code from the notice field / award record,
 # the M2 agent passed its quote test.
 
-LEVEL2_KINDS = {"narrow_band", "extreme_threshold", "within_document_bands"}
 CONTEXT_KINDS = {"recurring_supplier", "dependent_supplier"}
 
 
@@ -278,8 +266,8 @@ def score_claims(claims):
     checked, when it is context with no document finding to attach to, or
     past its cap (repetition is not corroboration)."""
     has_doc_evidence = any(c["verified"] and c.get("agent") in ("M2", "M4")
-                           and c["kind"] not in LEVEL2_KINDS for c in claims)
-    used = {"brand_without_equivalent": 0, "level2": 0}
+                           for c in claims)
+    used = {"brand_without_equivalent": 0}
     breakdown, score = [], 0
     for c in claims:
         k = c["kind"]
@@ -295,10 +283,6 @@ def score_claims(claims):
             if used[k] >= CAPS[k]:
                 w, why = 0, "cap reached - repetition is not corroboration"
             used[k] += 1
-        elif k in LEVEL2_KINDS:
-            if used["level2"] >= CAPS["level2"]:
-                w, why = 0, "level-2 cap reached"
-            used["level2"] += 1
         c["points"] = w
         if why:
             c["not_scored_because"] = why
@@ -312,13 +296,7 @@ def decide_route(claims, score):
     can_alert = any(c["verified"] and c["kind"] in
                     ("brand_without_equivalent", "brand_matches_winner")
                     for c in claims)
-    # Level 2 may ADD to a case, never MAKE one. Measured: its top-ranked
-    # peer finding was a semi-trailer compared with pickup trucks, and with
-    # level 2 alone allowed to reach WATCH, that false positive did. A
-    # signal measured not to work cannot be what puts a tender in front of
-    # an auditor.
-    has_other = any(c.get("points") and c["kind"] not in LEVEL2_KINDS
-                    and c["kind"] not in DECLARED
+    has_other = any(c.get("points") and c["kind"] not in DECLARED
                     and c["kind"] not in CONTEXT_ONLY
                     for c in claims)
     # An alert needs ALERT points from document findings alone (two brands,
@@ -327,8 +305,7 @@ def decide_route(claims, score):
     # one brand + an ACAN + no trade agreement reached ALERT (2026-10-19,
     # the buyer's own two vans being repaired).
     doc_score = sum(c.get("points") or 0 for c in claims
-                    if c.get("agent") in ("M2", "M4")
-                    and c["kind"] not in LEVEL2_KINDS)
+                    if c.get("agent") in ("M2", "M4"))
     if doc_score >= ALERT and can_alert:
         return "alert"
     # Context ("no trade agreement") ranks a case but never lifts it to

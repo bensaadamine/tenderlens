@@ -1,21 +1,18 @@
 """
-The trash: a tender moved there leaves the base (its requirements no longer
-count), the queues and the verdicts; Restore puts it back where it was;
+The trash: a tender moved there leaves the base, the queues and the
+verdicts; Restore puts it back where it was;
 Delete forever erases its lines and keeps one "deleted" line so runs do not
 read it again. On a made-up knowledge base in a temporary folder.
 
     python -m tests.test_trash
 """
 
-import copy
 import io
-import json
 import os
 import sys
 import tempfile
 
 from pipeline import stream
-from tools import report
 
 FAILS = 0
 GROUP = "9999"
@@ -41,20 +38,13 @@ def make_kb(root):
     for i, (ref, pile, route) in enumerate((("A", "base", "close"),
                                             ("B", "quarantine", "alert")), 1):
         run_id = f"20240101-000000-{i:04d}"
-        kb.append_obs([{"run_id": run_id, "reference": ref,
-                        "label": "length", "value": "10", "unit": "m"},
-                       {"run_id": run_id, "reference": ref,
-                        "label": "width", "value": "2", "unit": "m"}])
         kb.append_case(run_id, "20240101-000000", a_case(ref, route))
         kb.append_event(reference=ref, run_id=run_id, pub_date="2024-01-01",
                         event="processed", status=route, pile=pile,
-                        score=0, observations=2)
+                        score=0, observations=0)
     kb.append_unawarded({"reference": "A", "title": "A"})
     with io.open(kb.fb, "a", encoding="utf-8", newline="") as f:
         f.write("A,clean,,me,2024-01-02\n")
-    cases = [e["case"] for e in kb.cases()[0]]
-    report.write_outputs(copy.deepcopy(cases), {"scope": "test"},
-                         os.path.join(kb.batches, "20240101-000000_queue"))
     return kb
 
 
@@ -62,14 +52,12 @@ def main():
     root = tempfile.mkdtemp()
     kb = make_kb(root)
     state = kb.state()
-    check("A's requirements are in the base",
-          "A" in kb.observations(state, "base"))
+    check("A is in the base", state["A"]["pile"] == "base")
 
     check("trash: done", stream.to_trash(kb, state, "A", "test")
           == "moved to the trash")
     state = kb.state()
-    check("trash: A's requirements leave the base",
-          "A" not in kb.observations(state, "base"))
+    check("trash: A leaves the base", state["A"]["pile"] == "trash")
     check("trash: twice is refused",
           stream.to_trash(kb, state, "A").startswith("skip"))
     check("trash: a verdict on it is refused",
@@ -79,8 +67,7 @@ def main():
     check("restore: back to the base",
           stream.restore(kb, state, "A") == "restored -> base")
     state = kb.state()
-    check("restore: A's requirements count again",
-          len(kb.observations(state, "base")["A"]) == 2)
+    check("restore: A is back in the base", state["A"]["pile"] == "base")
     check("restore: not in the trash any more",
           stream.restore(kb, state, "A").startswith("skip"))
 
@@ -98,20 +85,14 @@ def main():
           [e["event"] for e in kb.events("A")] == ["deleted"])
     check("delete: a run will not read it again",
           state["A"]["status"] in stream.GONE)
-    for path in (kb.obs, kb.case_log, kb.unawarded, kb.fb):
+    for path in (kb.case_log, kb.unawarded, kb.fb):
         with io.open(path, encoding="utf-8") as f:
             text = f.read()
         check(f"delete: A erased from {os.path.basename(path)}",
               '"A"' not in text and ",A," not in text
               and not text.startswith("A,") and "\nA," not in text)
-    with io.open(os.path.join(kb.batches, "20240101-000000_queue.json"),
-                 encoding="utf-8") as f:
-        q = json.load(f)
-    check("delete: A out of the batch queue, B kept",
-          [c["reference"] for c in q["cases"]] == ["B"])
-    check("delete: B still whole",
-          len(kb.observations(state, "quarantine")["B"]) == 2
-          and state["B"]["event"] == "processed")
+    check("delete: B untouched", state["B"]["event"] == "processed"
+          and len(kb.cases()[0]) == 1)
 
     # the page's side
     from interface import data

@@ -38,7 +38,7 @@ class Finding:
     """One thing a component found. Only a checked source can score (M4)."""
     kind: str        # brand_without_equivalent | narrow_band | extreme_threshold
     #                  | within_document_bands | recurring_supplier | dependent_supplier
-    level: int       # 1 a brand, 2 numbers against peers, 3 award history
+    level: int       # 0 the notice, 1 a brand, 3 award history
     claim: str       # one sentence for the trace and the CSV
     source: Evidence
     confidence: str = "medium"     # high | medium | low
