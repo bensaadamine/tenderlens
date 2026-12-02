@@ -14,6 +14,7 @@ import os
 import sys
 import tempfile
 
+from agents import m1_screener
 from agents import m3_investigator as m3
 from tools import awards
 from agents import m4_case_builder as m4
@@ -191,24 +192,18 @@ def main():
     check("2 or more lock-in brands -> ALERT",
           c5["route"] == "alert" and c5["brands"] == 5)
 
-    acan = {"reference": "cb-x", "signals": [
-        {"signal": "acan", "weight": "strong", "why": "w",
-         "evidence": "Advance Contract Award Notice"}]}
-    c6 = m4.build_case(acan, {"readable": False, "findings": []}, None)
-    check("a DECLARED ACAN alone -> CLOSE, shown on the case",
-          c6["route"] == "close" and "Declared by the buyer" in c6["narrative"])
-    acan2 = {"reference": "cb-x", "signals": acan["signals"] + [
+    notice = {"reference": "cb-x", "signals": [
         {"signal": "short_window", "weight": "weak", "why": "w",
-         "evidence": "11 days"}]}
-    c7 = m4.build_case(acan2, {"readable": False, "findings": []}, None)
-    check("ACAN + a short window -> CLOSE (no brand found)",
-          c7["route"] == "close")
-    acan3 = {"reference": "cb-x", "signals": acan["signals"] + [
+         "evidence": "11 days"},
         {"signal": "no_trade_agreement", "weight": "weak", "why": "w",
          "evidence": "*None"}]}
-    c8 = m4.build_case(acan3, {"readable": False, "findings": []}, None)
-    check("ACAN + no trade agreement -> CLOSE (context only)",
-          c8["route"] == "close")
+    c7 = m4.build_case(notice, {"readable": False, "findings": []}, None)
+    check("a short window + no trade agreement -> CLOSE, shown on the case",
+          c7["route"] == "close" and "From the notice dates" in c7["narrative"]
+          and "Context" in c7["narrative"])
+    check("M1 no longer declares advance notices or limited tendering",
+          not hasattr(m1_screener, "RE_LIMITED")
+          and "acan" not in m4.NATURE)
 
     # ---- one way to read names (tools/names.py), three explicit rules
     from tools import names

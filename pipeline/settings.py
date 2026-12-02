@@ -9,43 +9,38 @@ another module.
     s = Settings.from_args(a)                 # the command's arguments
     case = one_tender.run_one(ref, shared, s)
 
-One choice belongs to the LLM client and is read there (tools/llm.py):
-TENDERLENS_OFFLINE=1 (answers from the cache only: python tenderlens.py
---offline ...).
+One choice: with the agents (--agent: the M2 agent, the M3 agent, and
+Wikidata for the M2 agent's tool) or the rules alone. One more belongs to
+the LLM client and is read there (tools/llm.py): TENDERLENS_OFFLINE=1
+(answers from the cache only: python tenderlens.py --offline ...).
 """
 
 from dataclasses import dataclass
-from typing import Optional
 
 
 @dataclass(frozen=True)
 class Settings:
-    online: bool = False      # the M2 agent's Wikidata tool may look up new names
-    agent: bool = False       # the M2 agent letters the brand names left open
-    m3_agent: bool = False    # the M3 agent decides which spellings are the winner's
-    m4_checks: Optional[str] = None  # M4's checks: None or "fixed"
+    agent: bool = False       # the agents (M2, M3) read the tender, or the rules alone
     on_outage: str = "stop"   # no model answering: "stop" the run (the next run
     #                           resumes there) or "keep" the rules' result
+
+    @property
+    def online(self):
+        """May the M2 agent's Wikidata tool look up new names? With the
+        agents, and not on an offline replay."""
+        from tools import llm
+        return self.agent and not llm.offline()
 
     @classmethod
     def from_args(cls, a, **kw):
         """From a command's arguments (add_args); kw overrides."""
-        return cls(online=a.online, agent=a.agent, m3_agent=a.m3_agent,
-                   m4_checks=a.m4_checks, **kw)
+        return cls(agent=a.agent, **kw)
 
 
 def add_args(ap):
-    """The flags every command that runs the system shares."""
-    ap.add_argument("--online", action="store_true",
-                    help="let the M2 agent look up on Wikidata names its "
-                         "cache does not know (free, cached; Windows)")
+    """The flag every command that runs the system shares."""
     ap.add_argument("--agent", action="store_true",
-                    help="the M2 agent letters the brand names the rules "
-                         "left open, a-f with a checked quote (LLM, Windows)")
-    ap.add_argument("--m3-agent", action="store_true",
-                    help="the M3 agent decides which other spellings of the "
-                         "winner are the same company (LLM, Windows)")
-    ap.add_argument("--m4-checks", action="store_const", const="fixed",
-                    help="before ranking a case with a brand finding, M4 "
-                         "shows the winner's other awards whose title "
-                         "mentions the brand (award file, no model)")
+                    help="with the agents: the M2 agent letters the brand "
+                         "names left open (Wikidata among its tools), the "
+                         "M3 agent decides the winner's other spellings "
+                         "(LLM, Windows)")

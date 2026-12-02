@@ -10,7 +10,7 @@ Find, with a quoted line, a departure from the trade-agreement rule: *a specific
 
 ## Input
 - `data/text/<group>/<reference>__<document>.txt` — text extracted by `prepare/extract_text.py` (scanned pages read by OCR, marked as such).
-- The run flags `--agent` (the Groq agent) and `--online` (its Wikidata tool may look up names not yet cached).
+- The run flag `--agent` (the Groq agent; its Wikidata tool may look up names not yet cached, except on an `--offline` replay).
 
 ## How it works
 1. **Rules find candidates** (`tools/brands.py`): brand-like names next to a model code, or named by the sentence itself ("manufactured by X", "approved distributor of X", "genuine X"), **in the requirements section only** (whole document when no section is found), outside bidders' questions. A measurement is not a model code ("ENVIRON 610MM" is French for "about 610 mm"; "350W" is a power). The rules clear a name only where the text settles it exactly: "or equivalent" near it; the standard "Equivalent Products … form, fit, function" clause, or its number B3000T alone; or the buyer accepting equivalents for the whole tender in other words ("equivalent … will be accepted", "products that meet the same specifications").
@@ -58,7 +58,7 @@ Find, with a quoted line, a departure from the trade-agreement rule: *a specific
 
 ## Run it alone
 ```bash
-python tenderlens.py tender cb-425-92729935 --online --agent
+python tenderlens.py tender cb-425-92729935 --agent
 ```
 
 ## How it is checked

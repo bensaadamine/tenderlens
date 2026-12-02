@@ -10,9 +10,8 @@ case page text.
                is the winner's
         watch  one brand
         close  everything else
-    What the buyer declared (an advance notice, limited tendering), the
-    notice dates and context (supplier history, no trade agreement) are
-    shown on the case, never route it. It never says "fraud": a person
+    The notice dates (a short window) and context (supplier history, no
+    trade agreement) are shown on the case, never route it. It never says "fraud": a person
     decides.
 """
 
@@ -25,8 +24,6 @@ ROUTE_ORDER = {"alert": 0, "watch": 1, "close": 2}
 NATURE = {
     "brand_without_equivalent": "Found in the documents",
     "brand_matches_winner": "Found in the documents + award",
-    "acan": "Declared by the buyer",
-    "limited_tendering_method": "Declared by the buyer",
     "short_window": "From the notice dates",
     "no_trade_agreement": "Context",
     "recurring_supplier": "Award history",
@@ -34,17 +31,9 @@ NATURE = {
 }
 
 
-def plain_text(c, award=None):
+def plain_text(c):
     """One plain sentence for a claim, for a reader who is not us."""
     k = c["kind"]
-    who = (award or {}).get("supplier") or "a supplier it named"
-    if k == "acan":
-        return (f"The buyer announced in advance that it would give this "
-                f"contract to {who} without an open competition (Advance "
-                f"Contract Award Notice).")
-    if k == "limited_tendering_method":
-        return ("The buyer used a limited-tendering procedure: the contract "
-                "was not opened to competition.")
     if k == "short_window":
         d, m = c.get("days"), c.get("median")
         if d is not None and m is not None:
@@ -121,7 +110,7 @@ def collect_claims(m1, m2, m3):
             continue
         claims.append({
             "agent": "M1", "kind": s["signal"], "level": 0,
-            "confidence": "declared" if s["weight"] == "strong" else "weak",
+            "confidence": "weak",
             "days": s.get("days"), "median": s.get("median"),
             "claim": s["why"],
             "source": {"file": "tender notice (CanadaBuys feed)",
@@ -195,7 +184,7 @@ NAME_RESULT = {"finding": "kept as a finding", "cleared": "cleared",
 def narrative_plain(route, claims, award, m2, followups=None):
     """The case page text."""
     for c in claims:
-        c["plain"] = plain_text(c, award)
+        c["plain"] = plain_text(c)
         c["nature"] = NATURE.get(c["kind"], "Context")
     shown = shown_claims(claims)
     m2 = m2 or {}
@@ -219,8 +208,8 @@ def narrative_plain(route, claims, award, m2, followups=None):
 
 
 def shown_claims(claims):
-    """The verified claims, documents first, then what the buyer declared,
-    the notice dates and context."""
+    """The verified claims, documents first, then the notice dates and
+    context."""
     order = list(NATURE)
     return sorted((c for c in claims
                    if c["verified"] and c["kind"] in NATURE),
@@ -235,8 +224,8 @@ def _headline(route, shown):
     if route == "watch":
         return "This contract is worth an auditor's review."
     if shown:
-        return ("Not in the audit queue: the only signals are what the buyer "
-                "declared on the notice, or context. Kept for ranking.")
+        return ("Not in the audit queue: the only signals come from the "
+                "notice dates or are context.")
     return ("No checkable signal suggests the competition on this "
             "contract was anything other than genuine.")
 

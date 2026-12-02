@@ -25,7 +25,7 @@ A **hybrid multi-agent system**: **rules where exactness matters** (what a notic
 
 Around them: **M1** (rules) reads the notice: procedure, bidding window, trade agreement ([M1_screener.md](docs/agents/M1_screener.md)). The **rules assistant** answers the auditor's questions from the official law texts (RAG: hybrid search, keywords + local embeddings, then Gemma on a local model), with quotes checked word for word ([rules_agent.md](docs/agents/rules_agent.md)).
 
-**Routing in one line:** only a brand found **in the documents** can raise an **alert**; what the buyer **declared** on the notice only ranks a case; award history and "no trade agreement" are **context** and never put a case in the queue. A **split purchase** reaches watch, never alert. Each reason links to its rule of law (`tools/laws.py`).
+**Routing in one line:** only a brand found **in the documents** can raise an **alert**; what the notice says (a short bidding window), award history and "no trade agreement" are shown as **context** and never put a case in the queue. A **split purchase** reaches watch, never alert. Each reason links to its rule of law (`tools/laws.py`).
 
 **Not audit cases:** an advance contract award notice (the supplier was announced and others could object), and anything cancelled, still open or not a purchase. In selective tendering (only pre-qualified suppliers bid), a short window is normal and doesn't count.
 
@@ -78,7 +78,7 @@ No `pandas` needed: the pipeline is the standard library plus those packages.
 
 **Offline.** `python tenderlens.py --offline <command>` takes model answers from the caches only: a missing one is reported, never paid, and no key is needed.
 
-**Network is needed only on Windows**: downloads (`prepare notices`, `prepare docs`, `prepare laws`, `awards --fetch`), Wikidata (`--online`), Groq (`--agent`, `--m3-agent`, `--m4-checks`, `splits --agent`).
+**Network is needed only on Windows**: downloads (`prepare notices`, `prepare docs`, `prepare laws`, `awards --fetch`), Wikidata and Groq (`--agent`, `splits --agent`).
 
 ---
 
@@ -100,7 +100,7 @@ python tenderlens.py prepare notices                  # notices feed (reuses dat
 python tenderlens.py prepare docs --only 2510
 python tenderlens.py prepare text                     # extract text -> data/text/ (new PDFs: Docling)
 python tenderlens.py awards --fetch                   # award notices, once
-python tenderlens.py run --group 2510 --online        # its past tenders, rules only (free)
+python tenderlens.py run --group 2510                 # its past tenders, rules only (free)
 ```
 
 Then open the auditor's page (`python tenderlens.py serve`). From then on, the weekly update reads each new tender with the agents.
@@ -123,10 +123,7 @@ schtasks /Create /SC WEEKLY /D MON /ST 08:00 /TN TenderLens-update /TR "cmd /c c
 
 | flag | effect |
 |---|---|
-| `--online` | let the M2 agent check brand names on Wikidata (free, cached) |
-| `--agent` | the M2 agent letters every brand candidate a–f with a quote (LLM) |
-| `--m3-agent` | the M3 agent decides which spellings of the winner are the same company (LLM) |
-| `--m4-checks` | before ranking a case with a brand finding, M4 shows the winner's other awards whose title mentions the brand (award file, no model) |
+| `--agent` | with the agents: the M2 agent letters the brand names left open, a–f with a quote (Wikidata among its tools); the M3 agent decides which spellings of the winner are the same company (LLM). Without it, the rules alone (and the local model) |
 | `--reprocess REF… / quarantine / all` | run tenders again with today's code (auditor-judged tenders are kept) |
 | `--status` | what is in the knowledge base |
 | `--feedback` | apply the auditor's verdicts from `knowledge/kb/<group>/feedback.csv` |

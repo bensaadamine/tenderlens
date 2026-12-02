@@ -40,7 +40,7 @@ TENDERS = [
 
 SETUPS = {
     "rules":   dict(),
-    "agents":  dict(agent=True, m3_agent=True, m4_checks="fixed"),
+    "agents":  dict(agent=True),
 }
 
 
@@ -53,7 +53,6 @@ def main():
     ap.add_argument("--setups", nargs="+", choices=list(SETUPS),
                     default=list(SETUPS))
     a = ap.parse_args()
-    online = not a.offline
     if a.offline:                     # model answers from the cache only
         os.environ["TENDERLENS_OFFLINE"] = "1"
 
@@ -67,8 +66,8 @@ def main():
         start = len(llm.usage_rows())
         for ref, _why in TENDERS:
             try:
-                c = one_tender.run_one(ref, shared, Settings(
-                    online=online, **SETUPS[name]))
+                c = one_tender.run_one(ref, shared,
+                                       Settings(**SETUPS[name]))
                 routes[name, ref] = c["route"]
             except one_tender.AGENT_DOWN as e:
                 routes[name, ref] = ("not in cache" if a.offline

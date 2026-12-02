@@ -3,7 +3,7 @@ THE RUN - each new tender of a family, once, in publication order, against
 its knowledge base.
 
     python tenderlens.py run --group 2510                 # new tenders
-    python tenderlens.py run --group 2510 --agent --m3-agent --m4-checks
+    python tenderlens.py run --group 2510 --agent
     python tenderlens.py run --group 2510 --status
     python tenderlens.py run --group 2510 --feedback      # the auditor's verdicts
     python tenderlens.py run --group 2510 --reprocess REF # one tender again
@@ -187,7 +187,7 @@ def unawarded_entry(ref, row, s):
     """What the "Award not found" list shows for a tender: the notice's
     facts, and the brand names the rules find required (no model), so that
     those can be checked first."""
-    m2 = m2_spec_auditor.audit(ref, online=s.online, agent=False,
+    m2 = m2_spec_auditor.audit(ref, agent=False,
                                title=row.get(m1_screener.C_TITLE) or "")
     return {"reference": ref, "at": time.strftime("%Y-%m-%d %H:%M"),
             "title": (row.get(m1_screener.C_TITLE) or "").strip(),

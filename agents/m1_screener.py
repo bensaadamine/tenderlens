@@ -1,7 +1,8 @@
 """
-M1 - NOTICE RULES. What the notice itself says about one tender: an
-advance award notice, a limited-tendering procedure, a bidding window short
-for its own method, no trade agreement. Signals only rank a case (M4).
+M1 - NOTICE RULES. What the notice itself says about one tender: a
+bidding window short for its own method, no trade agreement. Signals are
+shown on the case, never route it (M4). An advance award notice is not an
+audit case: the gate (pipeline/one_tender.py) sets it aside with is_acan.
 """
 import collections
 import csv
@@ -43,8 +44,6 @@ C_STATUS = "tenderStatus-appelOffresStatut-eng"
 
 # an advance contract award notice
 RE_ACAN = re.compile(r"advance contract award", re.I)
-# a limited-tendering procedure
-RE_LIMITED = re.compile(r"limited tendering|non-competitive", re.I)
 # selective tendering: only pre-qualified suppliers bid, so a short window is
 # normal
 RE_SELECTIVE = re.compile(r"selective tendering", re.I)
@@ -144,19 +143,6 @@ def screen(reference, notices=None, wstats=None, text_dir=None):
     trade = (row.get(C_TRADE) or "").strip()
     signals = []
 
-    if is_acan(row):
-        signals.append({
-            "signal": "acan", "weight": "strong",
-            "why": "Advance Contract Award Notice - the buyer names the "
-                   "supplier it intends to award to. Legal, and the place a "
-                   "lock-in would live.",
-            "evidence": notice or method})
-    if RE_LIMITED.search(method):
-        signals.append({
-            "signal": "limited_tendering_method", "weight": "strong",
-            "why": "Procurement method itself forgoes open competition.",
-            "evidence": method})
-
     d = window_days(row)
     st = wstats.get(method)
     if d is not None and st and st["mad"] > 0:
@@ -190,9 +176,6 @@ def screen(reference, notices=None, wstats=None, text_dir=None):
                    "does not apply here.",
             "evidence": trade})
 
-    strong = [s for s in signals if s["weight"] == "strong"]
-    weak = [s for s in signals if s["weight"] == "weak"]
-
     docs = has_documents(reference, text_dir)
 
     return {
@@ -204,6 +187,5 @@ def screen(reference, notices=None, wstats=None, text_dir=None):
         "published": (row.get(C_PUB) or "")[:10],
         "window_days": round(d, 1) if d is not None else None,
         "documents": docs,
-        "strong": len(strong), "weak": len(weak),
         "signals": signals,
     }

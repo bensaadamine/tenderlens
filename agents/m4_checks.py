@@ -2,7 +2,7 @@
 M4 CHECKS - before a case with a brand finding is ranked: the winner's
 other awards whose title mentions the brand are shown to the auditor, never
 counted. The winner's other spellings are checked by the M3 agent itself
-(--m3-agent). A tender without a brand finding is never checked.
+(--agent). A tender without a brand finding is never checked.
 """
 
 

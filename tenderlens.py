@@ -2,9 +2,9 @@
 TENDERLENS - the one command. Every part of the system starts here.
 
     python tenderlens.py demo [--offline]          7 chosen tenders, 3 setups side by side
-    python tenderlens.py tender <ref> [--online --agent --m3-agent --m4-checks]
+    python tenderlens.py tender <ref> [--agent]
                                                    one tender, every component's reasoning
-    python tenderlens.py run --group 2510 [--online --agent ...]
+    python tenderlens.py run --group 2510 [--agent]
                                                    a category, tender by tender, against its
                                                    knowledge base (--status, --feedback, --queue)
     python tenderlens.py serve                     the auditor's page (to decide, families,

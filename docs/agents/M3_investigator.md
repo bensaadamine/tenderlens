@@ -23,7 +23,7 @@ An in-memory graph built once from the award file: buyer + category → awards, 
    - wins everywhere → market leader (`recurring_supplier`)
    - lives off this buyer → relationship (`dependent_supplier`)
 
-## The M3 agent (`--m3-agent`, 2026-10-26)
+## The M3 agent (`--agent`, 2026-10-26)
 The award file writes one company several ways ("Agilent Technologies" / "Agilent Technologies Canada", "Olympus NDT Canada" / "Evident Canada" after a rebrand), and different companies share one address. Counting spellings apart hides a recurring winner; merging two companies invents one. The agent decides, for the winner, which other spellings are the same company.
 
 - **Tools:** `variants` (other names at the same postal code or with the same first word, with city and award count), `decide`, `finish`. LangGraph loop, 6 steps; the last call has no tools. (An `awards` tool was removed 2026-11-30: called once in 40 steps.)

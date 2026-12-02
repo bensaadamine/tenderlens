@@ -141,8 +141,8 @@ def main():
     ap.add_argument("--no-download", action="store_true",
                     help="skip step 1: use the notice and award files on disk")
     ap.add_argument("--rules-only", action="store_true",
-                    help="new tenders without the agents (default: --agent "
-                         "--m3-agent --m4-checks, which use the daily quota)")
+                    help="new tenders without the agents (default: with "
+                         "them, --agent, which uses the daily quota)")
     ap.add_argument("--no-splits", action="store_true",
                     help="skip step 5, the split-purchase check")
     a = ap.parse_args()
@@ -181,7 +181,7 @@ def main():
         mark(step_id, "done", done)
 
     started = known_groups()
-    agents = [] if a.rules_only else ["--agent", "--m3-agent", "--m4-checks"]
+    agents = [] if a.rules_only else ["--agent"]
     for g in groups:
         step_id = f"family:{g}"
         mark(step_id, "start", "rules only" if a.rules_only else "")
@@ -194,7 +194,7 @@ def main():
         if g not in started:     # a new family: its past tenders, for free
             mark(step_id, "progress", "a new family: its past tenders, "
                                       "rules only")
-        code, lines = call("run", "--group", g, "--online",
+        code, lines = call("run", "--group", g,
                            *(agents if g in started else []))
         call.on_progress = None
         if any(QUOTA_DOWN in l for l in lines):

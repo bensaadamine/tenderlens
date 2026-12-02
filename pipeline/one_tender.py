@@ -7,7 +7,7 @@ system).
 
 From the command line, one tender with every agent's reasoning:
 
-    python tenderlens.py tender cb-258-72766150 [--online --agent ...]
+    python tenderlens.py tender cb-258-72766150 [--agent]
 
 The chain:
 
@@ -132,13 +132,13 @@ def run_one(ref, shared, s=None):
               "findings": [], "trace": [f"skipped - {why_none}"]}
     else:
         m3 = m3_investigator.investigate(ref, notices.get(ref), graph,
-                                         agent=s.m3_agent,
+                                         agent=s.agent,
                                          on_outage=s.on_outage)
-    if s.m4_checks and not why_none:
+    if why_none:
+        case = m4_case_builder.build_case(m1, m2, m3)
+    else:
         find = m4_checks.award_finder(ref, notices.get(ref), graph, m3)
         case = m4_checks.check_case(ref, m1, m2, m3, find)
-    else:
-        case = m4_case_builder.build_case(m1, m2, m3)
     if why_none:
         case["route"] = "close"
         case["no_contract"] = why_none
