@@ -40,7 +40,7 @@ pipeline/              one_tender.py (M1–M4 on one tender), stream.py (a famil
 agents/                m1_screener.py, m2_spec_auditor.py + m2_agent.py, m3_investigator.py + m3_agent.py,
                        m4_case_builder.py + m4_checks.py, split_agent.py, rules_agent.py,
                        agent_loop.py (the loop agents 1–3 share), evidence.py (what M2 and M3 hand to M4)
-tools/                 documents.py, sections.py, brands.py (brand rules), awards.py (the award file),
+tools/                 documents.py (text and sections), brands.py (brand rules), awards.py (the award file),
                        wikidata.py, names.py (how names are compared), llm.py (Groq), local_llm.py (Ollama:
                        answers, embeddings), laws.py (the rules of law), law_index.py (search over the law
                        texts), paths.py (where every file is)

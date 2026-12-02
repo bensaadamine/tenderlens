@@ -41,7 +41,7 @@ import shutil
 import sys
 import zipfile
 from tools import paths
-from tools.sections import DOCLING_MARK
+from tools.documents import DOCLING_MARK
 
 csv.field_size_limit(10_000_000)
 
