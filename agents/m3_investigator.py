@@ -47,7 +47,7 @@ def _merged(graph, sup, same):
 
 
 def investigate(reference, notice_row=None, graph=None, agent=False,
-                spellings=None, on_outage="stop"):
+                on_outage="stop"):
     """M3 on one tender: its award, the winner's share, the supplier's other
     buyers."""
     trace = []
@@ -73,8 +73,8 @@ def investigate(reference, notice_row=None, graph=None, agent=False,
                     + "; ".join(w["supplier_name"] for w in winners)
                     if len(winners) > 1 else "") + ")")
 
-    same = list(spellings) if spellings is not None else []
-    if agent and spellings is None:
+    same = []
+    if agent:
         same = _agent_aliases(
             a["supplier"], graph, trace,
             only=lambda n: graph["bsg"].get((a["buyer"], n, grp), 0) > 0,
@@ -94,7 +94,7 @@ def investigate(reference, notice_row=None, graph=None, agent=False,
              "match": via}
     out = {"reference": reference, "available": True, "award": award,
            "findings": [], "trace": trace,
-           "agent": bool(agent or spellings is not None)}
+           "agent": bool(agent)}
     if not (total >= REPEAT_MIN and share >= REPEAT_SHARE):
         trace.append("depth 2 skipped - no recurring winner at depth 1")
         return out

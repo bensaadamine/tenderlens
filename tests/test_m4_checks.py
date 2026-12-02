@@ -1,9 +1,8 @@
 """
-M4's checks (agents/m4_checks.py), with fake M2/M3 follow-ups - no text, no
-award file, no network, no tokens. Checks what must hold: the checks run in
-order and only when there is a brand finding and a winner, only code sets
-the route, a spelling that matches the brand raises it, and the winner's
-other awards are shown but never scored.
+M4's checks (agents/m4_checks.py), with a fake award look-up - no text, no
+award file, no network, no tokens. Checks what must hold: the check runs
+only when there is a brand finding and a winner, and the winner's other
+awards (with the spellings M3 accepted) are shown but never scored.
 
     python -m tests.test_m4_checks
 """
@@ -52,25 +51,20 @@ def check(name, ok):
     FAILS += 0 if ok else 1
 
 
-def hooks():
-    """Fake follow-ups, logged in order."""
+def finder():
+    """A fake award look-up, logged in order."""
     log = []
 
-    def spellings():
-        log.append(("spellings",))
-        return copy.deepcopy(M3_SPELT)
-
-    def winner_awards(text, keys):
-        log.append(("winner_awards", text, tuple(keys)))
+    def find(text, keys):
+        log.append((text, tuple(keys)))
         return {"count": 1, "lines": ["2025-01-01 | DND | Honda pumps"]}
-    h = m4_checks.Hooks(spellings, winner_awards)
-    h.log = log
-    return h
+    find.log = log
+    return find
 
 
-def run(m2_, m3_=M3, h=None):
+def run(m2_, m3_=M3, find=None):
     return m4_checks.check_case("t-1", M1, copy.deepcopy(m2_),
-                                copy.deepcopy(m3_), h or hooks())
+                                copy.deepcopy(m3_), find or finder())
 
 
 def main():
@@ -83,47 +77,37 @@ def main():
     lettered = finding("Honda", 2, "The engine must be a Honda GX390.", "f")
 
     # ---- when nothing runs
-    h = hooks()
-    case = run(m2(), h=h)
+    f = finder()
+    case = run(m2(), find=f)
     check("no brand finding: no check runs",
-          not h.log and case["m4_checks"]["note"] == "no brand finding")
-    h = hooks()
-    case = run(m2(lettered), dict(M3, award=None), h=h)
+          not f.log and case["m4_checks"]["note"] == "no brand finding")
+    f = finder()
+    case = run(m2(lettered), dict(M3, award=None), find=f)
     check("a brand finding but no winner: nothing runs",
-          not h.log and case["m4_checks"]["note"] == "nothing to check")
-
-    # ---- the order
-    h = hooks()
-    case = run(m2(lettered), h=h)
-    check("the checks, in order: spellings, then the winner's awards",
-          [x[0] for x in h.log] == ["spellings", "winner_awards"]
-          and case["m4_checks"]["checks"] == 2)
+          not f.log and case["m4_checks"]["note"] == "nothing to check")
+    case = m4_checks.check_case("t-1", M1, m2(lettered), copy.deepcopy(M3),
+                                None)
+    check("no award file: nothing runs",
+          case["m4_checks"]["note"] == "nothing to check")
     check("a finding is never sent back to the M2 agent (no re-read)",
-          all(x[0] != "recheck" for x in h.log)
-          and not hasattr(m4_checks, "_recheck"))
-
-    # ---- spellings
-    case = run(m2(lettered), h=hooks())
-    check("a spelling of the winner that matches the brand -> alert",
-          case["route"] == "alert"
-          and any(c["kind"] == "brand_matches_winner"
-                  and "also written HONDA POWER" in c["claim"]
-                  for c in case["claims"]))
-    h = hooks()
-    run(m2(lettered), M3_SPELT, h=h)
-    check("spellings already checked by --m3-agent are not asked again",
-          "spellings" not in [x[0] for x in h.log])
+          not hasattr(m4_checks, "_recheck"))
+    check("the winner's spellings are left to the M3 agent (no second ask)",
+          not hasattr(m4_checks, "_spellings"))
 
     # ---- winner's awards: information only
-    h = hooks()
-    h.spellings = None
-    case = run(m2(lettered), h=h)
+    f = finder()
+    case = run(m2(lettered), find=f)
     base = m4.build_case(M1, m2(lettered), M3)
     check("winner's award titles are shown, never scored",
           case["score"] == base["score"] and case["route"] == base["route"]
-          and "not scored" in case["narrative"])
+          and "not scored" in case["narrative"]
+          and case["m4_checks"]["checks"] == 1)
     check("every brand finding is searched in the winner's awards",
-          [x[1] for x in h.log if x[0] == "winner_awards"] == ["Honda"])
+          [x[0] for x in f.log] == ["Honda"])
+    f = finder()
+    run(m2(lettered), M3_SPELT, find=f)
+    check("the spellings M3 accepted are searched too",
+          f.log == [("Honda", ("HONDA POWER EQUIPMENT",))])
 
     print(f"\n{FAILS} failure(s)")
     sys.exit(1 if FAILS else 0)

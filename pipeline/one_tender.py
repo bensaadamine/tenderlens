@@ -135,9 +135,8 @@ def run_one(ref, shared, s=None):
                                          agent=s.m3_agent,
                                          on_outage=s.on_outage)
     if s.m4_checks and not why_none:
-        hooks = m4_checks.default_hooks(ref, notices.get(ref), graph, m3,
-                                        s.on_outage)
-        case = m4_checks.check_case(ref, m1, m2, m3, hooks)
+        find = m4_checks.award_finder(ref, notices.get(ref), graph, m3)
+        case = m4_checks.check_case(ref, m1, m2, m3, find)
     else:
         case = m4_case_builder.build_case(m1, m2, m3)
     if why_none:

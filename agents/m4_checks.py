@@ -1,11 +1,8 @@
 """
-M4 CHECKS - before a case with a brand finding is ranked, in a fixed order:
-    1. the M3 agent checks the winner's other spellings: the brand may be
-       the winner's company under another name
-    2. the winner's other awards whose title mentions the brand: shown to
-       the auditor, never scored
-then the rules score the case again (m4_case_builder). A tender without a
-brand finding is never sent to a model.
+M4 CHECKS - before a case with a brand finding is ranked: the winner's
+other awards whose title mentions the brand are shown to the auditor, never
+scored. The winner's other spellings are checked by the M3 agent itself
+(--m3-agent). A tender without a brand finding is never checked.
 """
 
 
@@ -17,28 +14,13 @@ AWARDS_SHOWN = 4
 BRAND = "brand_without_equivalent"
 
 
-class Hooks:
-    """The two follow-ups for one tender (tests pass fakes)."""
-
-    def __init__(self, spellings=None, winner_awards=None):
-        """Keep the two follow-ups."""
-        self.spellings = spellings
-        self.winner_awards = winner_awards
-
-
-def default_hooks(reference, notice_row, graph, m3, on_outage="stop"):
-    """The real follow-ups: the M3 agent and the award file."""
+def award_finder(reference, notice_row, graph, m3):
+    """The look-up in the award file: (text, spellings) -> the winner's
+    other awards whose title mentions the text; None without a winner."""
     from agents import m3_investigator as m3i
     key = ((m3 or {}).get("award") or {}).get("supplier_key")
-
-    def spellings():
-        """M3 again, counting every spelling the agent accepts."""
-        trace = []
-        same = m3i._agent_aliases(key, graph, trace, on_outage=on_outage)
-        out = m3i.investigate(reference, notice_row, graph, spellings=same)
-        out["trace"] = trace + out["trace"]
-        return out
-
+    if not (graph and key):
+        return None
     own_sol = m3i.norm_sol((notice_row or {}).get(m3i.C_SOL_TENDER))
 
     def winner_awards(text, keys):
@@ -55,9 +37,7 @@ def default_hooks(reference, notice_row, graph, m3, on_outage="stop"):
                           f"{(r.get('buyer_name') or '')[:40]} | "
                           f"{(r.get('title') or '')[:80]}"
                           for r in recs[:AWARDS_SHOWN]]}
-
-    ok = bool(graph and key)
-    return Hooks(spellings if ok else None, winner_awards if ok else None)
+    return winner_awards
 
 
 def _brand_findings(m2):
@@ -71,39 +51,10 @@ def _winner(m3):
     return ((m3 or {}).get("award") or {}).get("supplier")
 
 
-def _can_spell(m2, m3, case, hooks):
-    """Worth asking for the winner's other spellings?"""
-    return bool(hooks.spellings and _winner(m3)
-                and not (m3 or {}).get("agent")
-                and _brand_findings(m2)
-                and not any(c["kind"] == "brand_matches_winner"
-                            for c in case["claims"]))
-
-
-def _searchable(m2, m3, hooks, done=()):
-    """Brands worth looking for in the winner's other awards."""
-    if not (hooks.winner_awards and _winner(m3)):
-        return []
-    return [f["brand"] for f in _brand_findings(m2)
-            if f["brand"].lower() not in done]
-
-
-def _spellings(hooks):
-    """Check 1: the winner's other spellings."""
-    new = hooks.spellings()
-    sp = (new.get("award") or {}).get("other_spellings") or []
-    text = ("The winner's other spellings in the award notices were checked: "
-            + ("; ".join(sp) + " counted as the same company." if sp
-               else "none is the same company."))
-    return new, {"tool": "spellings", "result": sp, "text": text}, \
-        ("same company: " + "; ".join(sp) if sp else "no other spelling "
-         "is the same company")
-
-
-def _winner_awards(m3, hooks, text):
-    """Check 2: the winner's other awards mentioning a brand."""
+def _winner_awards(m3, find, text):
+    """The winner's other awards mentioning a brand."""
     keys = ((m3 or {}).get("award") or {}).get("spelling_keys") or []
-    res = hooks.winner_awards(text, keys)
+    res = find(text, keys)
     n, lines = res.get("count", 0), res.get("lines", [])
     page = (f"Other awards to the winner whose title mentions '{text}': "
             + (f"{n}, e.g. " + " / ".join(lines[:2]) if n else "none")
@@ -113,25 +64,18 @@ def _winner_awards(m3, hooks, text):
             "lines": lines, "text": page}, obs
 
 
-def check_case(reference, m1, m2, m3, hooks):
-    """Build the case, run the checks in order, score again."""
+def check_case(reference, m1, m2, m3, find):
+    """Build the case, show the winner's other awards for each brand."""
     m2, m3 = m2 or {}, m3 or {}
     if not _brand_findings(m2):
         return mark(m4.build_case(m1, m2, m3), "fixed", [], "no brand finding")
     followups, trace = [], []
-
-    case = m4.build_case(m1, m2, m3, followups)
-    if _can_spell(m2, m3, case, hooks):
-        m3, new, note = _spellings(hooks)
-        followups.append(new)
-        trace.append(f"spellings -> {note}")
-
-    for brand in _searchable(m2, m3, hooks):
-        new, note = _winner_awards(m3, hooks, brand)
-        followups.append(new)
-        trace.append(f"winner's awards mentioning '{brand}' -> "
-                     f"{note.splitlines()[0]}")
-
+    if find and _winner(m3):
+        for f in _brand_findings(m2):
+            new, note = _winner_awards(m3, find, f["brand"])
+            followups.append(new)
+            trace.append(f"winner's awards mentioning '{f['brand']}' -> "
+                         f"{note.splitlines()[0]}")
     return mark(m4.build_case(m1, m2, m3, followups), "fixed", trace,
                 f"{len(trace)} check(s)" if trace else "nothing to check")
 

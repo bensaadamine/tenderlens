@@ -3,7 +3,7 @@
 **Code:** `agents/m4_case_builder.py` 
 
 ## Role
-The coordinator of the chain. Takes what M1, M2 and M3 found about one tender, has agent 2 check the winner's other spellings, shows the winner's other awards, checks that every claim can be verified, scores it, decides **alert / watch / close**, and writes the case the auditor reads. It has no model of its own.
+The coordinator of the chain. Takes what M1, M2 and M3 found about one tender, shows the winner's other awards, checks that every claim can be verified, scores it, decides **alert / watch / close**, and writes the case the auditor reads. It has no model of its own.
 
 ## Goal
 A ranked queue an auditor can trust: every line in a case points to a source a person can open.
@@ -14,12 +14,7 @@ The three results: `m1` (notice signals), `m2` (document findings), `m3` (award 
 ## Tools
 Rules (`m4_case_builder.py`): one check of its own, **is the brand the specification requires the company that won?** (`brand_matches_winner`), against the winner's name and the other spellings M3 accepted as the same company.
 
-Checks (`m4_checks.py`, `--m4-checks`): before ranking a case **that has a brand finding**, two checks run in a fixed order, and `build_case` re-scores the case after them:
-
-| check | asks | can change |
-|---|---|---|
-| 1. spellings | the M3 agent checks the winner's other spellings; M3's counts redone (skipped when `--m3-agent` already did) | brand matches a spelling → alert; recurring supplier (context) |
-| 2. winner's awards | titles of the winner's other awards mentioning each brand | nothing — shown, never scored |
+Check (`m4_checks.py`, `--m4-checks`): before ranking a case **that has a brand finding**, the titles of the winner's other awards (every spelling M3 accepted) that mention each brand are shown. They change nothing: shown, never scored.
 
 No brand finding → nothing runs.
 
@@ -28,6 +23,7 @@ What stays in code: all scoring and routing (`build_case`); M2's and M3's own ch
 **History of the checks.**
 - Until 2026-11-26 a first check sent each brand finding back to the M2 agent for a second read. The system always runs with the M2 agent, which already letters every finding, so that re-read had nothing to do: removed (user decision).
 - It mattered only with M2 on rules alone. Measured there (73 labelled tenders, 2026-11-04; the measurement script was removed with the re-read): rules only 9 flagged, 7 false; every check in a fixed order 2 flagged, 0 false; a model choosing the checks 4 flagged, 2 false (it skipped two re-reads). That is why the order is fixed and not chosen by a model (removed 2026-11-24).
+- Until 2026-12-02 a spellings check asked the M3 agent again for the winner's other spellings. It was skipped whenever `--m3-agent` had run, and every run with the checks has it: it ran in 0 of 928 stored cases. Measured before removing it: on the 8 cases it would have reached, no spelling it could look at contains the brand, so no route could change. Removed (user decision).
 - M4 does not find lock-ins the rules missed; that is the M2 agent's job (8 of 8 on the held-out set).
 
 ## How it decides
@@ -62,7 +58,7 @@ The pipeline (`pipeline/one_tender.py`, `pipeline/stream.py`) writes every case 
 ## Run it
 Through the pipeline (`python tenderlens.py tender <ref>`, `python tenderlens.py run --group <code>`). Add `--m4-checks` for the checks (LLM, Windows). Without the flag, M4 is rules only. No model answering → the run stops and resumes from that tender (`Settings(on_outage="keep")` ranks the case as it stands).
 
-Tests (no data, no network): `python -m tests.test_agents` (rules), `python -m tests.test_m4_checks` (the checks, fake M2/M3).
+Tests (no data, no network): `python -m tests.test_agents` (rules), `python -m tests.test_m4_checks` (the check, a fake award look-up).
 
 ## Rules it must keep
 - Never writes "fraud". Strongest wording: *"the competition on this contract does not appear to have been genuine, for these reasons, at these locations."*
