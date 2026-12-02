@@ -109,7 +109,8 @@ def main():
           x.needs_upgrade("pdf", "text page\x0c\x0c")
           and not x.needs_upgrade("pdf", text)
           and x.needs_upgrade("xlsx", "Item\nPump")
-          and not x.needs_upgrade("xlsx", "[sheet: A]\nItem"))
+          and not x.needs_upgrade("xlsx", "[sheet: A]\nItem")
+          and not x.needs_upgrade("pdf", x.DOCLING_MARK + "\n\x0c\x0c"))
 
     print(f"\n{FAILS} failure(s)")
     return 1 if FAILS else 0

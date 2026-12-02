@@ -207,7 +207,10 @@ def get_text(path, kind, max_pages=0):
 
 def needs_upgrade(kind, text):
     """Read before OCR and full Excel reading existed: a PDF with a nearly
-    empty page and no OCR yet, or an Excel file read as a word list."""
+    empty page and no OCR yet, or an Excel file read as a word list. A text
+    read by Docling is never read again the old way."""
+    if text.startswith(DOCLING_MARK):
+        return False
     if kind == "pdf":
         return OCR_MARK not in text and any(
             len(p.strip()) < OCR_MIN_CHARS for p in text.split("\x0c")[:-1])
