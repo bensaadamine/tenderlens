@@ -63,7 +63,7 @@ python tenderlens.py tender cb-425-92729935 --agent
 
 ## How it is checked
 - `python -m tests.test_m2_agent` — the agent's rules with a scripted fake model (no network).
-- `python tenderlens.py eval m2 [--agent --online] [--split tuning|holdout|sample]` — labelled names: tuning (`tests/m2_labels.csv`), held-out (`tests/m2_holdout.csv`), and a random sample of 102 real tenders over 6 families (`tests/m2_sample.csv`). Held-out with the agent (online, 2026-11-30): 37 of 37 right, 8 of 8 lock-ins found, no false finding. Without the agent (rules + local model): held-out 34 of 37, sample 159 of 164; the sample's 2 real lock-ins: one left open for the agent, one never a candidate (a model number without its maker).
+- `python tenderlens.py eval m2 [--agent] [--split tuning|holdout|sample]` — labelled names: tuning (`tests/m2_labels.csv`), held-out (`tests/m2_holdout.csv`), and a random sample of 102 real tenders over 6 families (`tests/m2_sample.csv`). Held-out with the agent (online, 2026-11-30): 37 of 37 right, 8 of 8 lock-ins found, no false finding. Without the agent (rules + local model): held-out 34 of 37, sample 159 of 164; the sample's 2 real lock-ins: one left open for the agent, one never a candidate (a model number without its maker).
 
 ## Rules it must keep
 - Every finding quotes its line; no quote, no finding.

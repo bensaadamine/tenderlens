@@ -135,7 +135,7 @@ One tender, with every agent's reasoning: `python tenderlens.py tender cb-425-92
 **Split purchases** (award file only, every goods category): `python tenderlens.py splits` (groups and the rules' verdict) · `splits --agent` (with the agent) · `eval splits` (compared with blind labels).
 
 Tests (no data, no network): `python tenderlens.py test` runs every `tests/test_*.py`; one alone: `python -m tests.test_agents`.
-Measurements: `python tenderlens.py eval m2 [--agent --online] [--split tuning|holdout|sample]` (M2 against labelled names: tuning, held-out, and a random sample of 102 real tenders).
+Measurements: `python tenderlens.py eval m2 [--agent] [--split tuning|holdout|sample]` (M2 against labelled names: tuning, held-out, and a random sample of 102 real tenders).
 
 **Long runs** (agents over a whole category) are done **once, at the end of a category** — not after each fix. Fixes are checked offline on the affected tenders, the demo and the held-out names.
 

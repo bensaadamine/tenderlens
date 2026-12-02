@@ -19,13 +19,15 @@ The teacher found the code too long and too hard to explain. Done:
 - **Added:** OCR for scanned pages and full reading of Excel files (`prepare/extract_text.py`).
 - **A local model instead of patched rules** (decision 67): M2's rules added one by one after errors, and the Wikidata check of every name, handed to Gemma on our computer (`tools/brands.py` 725 → 477 lines). Measured first: no real lock-in lost, the Groq agent sees about a third of the names; held-out with the agent 37/37.
 - **Docling reads new PDFs** (decision 69): page layout, tables and OCR from an open-source reader, each page read top to bottom. On the held-out tenders the brand rules find the same 8 of 8 lock-ins on its text; the flagged camera tender (2510) gives the same case. Older tenders keep their text.
+- **Every file reviewed** (2026-11-30 to 12-02), each checked identical before and after: one model in `tools/llm.py`; `tools/awards.py` with one column table; `tools/wikidata.py` without its old cache cases; `tools/documents.py` holding the section rules (`sections.py` merged in, its level-2 parts removed); `prepare/fetch_docs.py` keeping only what the system uses (`--only <families>`); the notice profile moved to `deliverables/crispdm/` (`prepare notices` only downloads); `pipeline/stream.py` and `one_tender.py` cleaned. Files with under 30 removable lines were left as they are.
 - **Clearer folders:** `data/` (downloaded and extracted), `knowledge/` (what the system keeps), `results/` (what we show); every path in `tools/paths.py`.
-- System code (agents, tools, pipeline, prepare): 10,584 → 8,418 lines. Same results: demo routes, held-out 36/37, law search 13/15, split rules 10/15.
+- System code (agents, tools, pipeline, prepare): 10,584 → about 7,290 lines. Same results: demo routes (agents unchanged), held-out 37/37, law search 13/15, split rules 10/15.
 
 ## Left
-1. **Once, on Windows:** `python tenderlens.py prepare text --upgrade` — OCR on the 292 documents with scanned pages and full reading of the 355 Excel files (about an hour). Then `python tenderlens.py demo` and `python tenderlens.py eval m2 --agent --online --split holdout` online: 1 demo tender and 4 held-out tenders have new text, so their agent answers must be asked again.
-2. A feature to replace level 2 (to discuss).
-3. `python tenderlens.py eval splits --agent --redo` — agent 3 with the specific-quote rule.
+1. **Once, on Windows:** `python tenderlens.py prepare text --upgrade` — OCR on the 292 documents with scanned pages and full reading of the 355 Excel files (about an hour). Then `python tenderlens.py demo` and `python tenderlens.py eval m2 --agent --split holdout` online: 1 demo tender and 4 held-out tenders have new text, so their agent answers must be asked again.
+2. The first weekly `update` after these changes: Gemma reads the "Award not found" list once (about an hour, then cached) and Docling downloads its models once.
+3. A feature to replace level 2 (to discuss).
+4. `python tenderlens.py eval splits --agent --redo` — agent 3 with the specific-quote rule.
 
 Report and slides: another team member.
 

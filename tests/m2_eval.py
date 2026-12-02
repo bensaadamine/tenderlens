@@ -3,7 +3,7 @@ The M2 exam: run level 1 on every case judged by hand and compare the letter
 it gives with the auditor's.
 
     python tenderlens.py eval m2                    # rules only (the baseline)
-    python tenderlens.py eval m2 --agent --online   # with the M2 agent (Windows)
+    python tenderlens.py eval m2 --agent            # with the M2 agent (Windows)
     python tenderlens.py eval m2 --split holdout    # one set only
     python tenderlens.py eval m2 --only cb-425-92729935      # a partial run
     python tenderlens.py eval m2 --sample           # build the held-out set to label
@@ -312,7 +312,6 @@ def _row(ref, r, source):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--agent", action="store_true")
-    ap.add_argument("--online", action="store_true")
     ap.add_argument("--split", choices=["all", "tuning", "holdout", "sample"],
                     default="all")
     ap.add_argument("--only", action="append", default=[], metavar="REF",
@@ -360,7 +359,8 @@ def main():
     notices = m1_screener.load_notices()
     titles = {r: (notices.get(r) or {}).get(m1_screener.C_TITLE, "")
               for r in by_ref}
-    mode = ("agent" if a.agent else "rules") + ("-online" if a.online else "")
+    online = a.agent and not llm.offline()
+    mode = ("agent" if a.agent else "rules") + ("-online" if online else "")
     out_dir, stamp = run_dir(mode, bool(a.only or a.limit
                                         or a.split != "all"))
     traces = io.open(os.path.join(out_dir, "traces.txt"), "w",
@@ -370,7 +370,7 @@ def main():
     for ref, labs in by_ref.items():
         trace = []
         # a tender the agent could not run on is listed apart, not a stop
-        l1 = m2_spec_auditor.run_level1(ref, online=a.online, agent=a.agent,
+        l1 = m2_spec_auditor.run_level1(ref, online=online, agent=a.agent,
                                         title=titles.get(ref, ""),
                                         trace=trace, on_outage="keep",
                                         agent_only=only)
@@ -408,7 +408,7 @@ def main():
     skipped = [r for r in rows if r["agent"].startswith("did not run")]
     scored = [r for r in rows if not r["agent"].startswith("did not run")]
     meta = {"stamp": stamp, "commit": _commit(),
-            "settings": {"agent": a.agent, "online": a.online,
+            "settings": {"agent": a.agent, "online": online,
                          "agent_names": "all" if a.all_names else "labelled",
                          "split": a.split, "only": a.only, "limit": a.limit,
                          "tenders_run": len({r["reference"] for r in rows}),
