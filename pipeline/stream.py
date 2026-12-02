@@ -1,49 +1,28 @@
-"""TenderLens, incremental: each new tender of a family, once, in order.
+"""
+THE RUN - each new tender of a family, once, in publication order, against
+its knowledge base.
 
-    python tenderlens.py run --group 2510                 # new tenders, rules only
+    python tenderlens.py run --group 2510                 # new tenders
     python tenderlens.py run --group 2510 --agent --m3-agent --m4-checks
     python tenderlens.py run --group 2510 --status
-    python tenderlens.py run --group 2510 --feedback      # apply the auditor's verdicts
+    python tenderlens.py run --group 2510 --feedback      # the auditor's verdicts
     python tenderlens.py run --group 2510 --reprocess REF # one tender again
 
-One tender alone, every component's reasoning: python tenderlens.py tender <ref>.
+A RUN checks the family's notices not yet in the register, and those still
+open, without an award or without documents. Each is first gated, cheaply
+(one_tender.gate): only an awarded tender with documents is read; the others
+are only recorded (award not found: a list for the auditor). Each tender read
+gets its case (one_tender.run_one): alert or watch -> QUARANTINE until the
+auditor judges it, close -> BASE. A family's first run reads its past
+tenders without the agents; later runs read new tenders with them.
 
-HOW A RUN WORKS
-  Tenders to check = notices of the family not yet in the register, plus
-  those registered still open, with no award found, or without documents
-  whose text has since been extracted. Each is first GATED, cheaply, from
-  the notice, the award file and the list of extracted files
-  (one_tender.gate): only an AWARDED tender WITH DOCUMENTS is processed.
-  The others are only recorded - not an audit case, still open, no
-  documents, or award not found (that list, award_not_found.jsonl, is for
-  the auditor to check by hand, with the brand names the rules find
-  required). The tenders to process go in publication-date order; each one
-  gets its case (one_tender.run_one), then:
-    alert or watch -> QUARANTINE, until the auditor judges it
-    close          -> BASE, the family's history
-  A family's first run is done with the rules only (free): its past tenders.
-  Every later run reads the new tenders with the agents (pipeline/update.py).
-
-STORAGE  knowledge/kb/<group>/  - append-only, so a crash loses at most the
-  tender being processed:
-    register.csv      one event per line; a tender's state = its last event.
-                      pile = base | quarantine | none | trash
-    cases.jsonl       every case as built, one JSON line, tagged run_id and
-                      batch; written BEFORE the tender's register event, so
-                      a crash never leaves a tender processed without its
-                      case. The case that counts is the one whose run_id is
-                      the tender's in the register.
-    feedback.csv      the auditor's verdicts: reference, verdict, note
-                        clean     -> back to the base
-                        confirmed -> stays out; a real case
-    award_not_found.jsonl  tenders closed with documents but no award
-    batches/<stamp>_settings.json  what each run was asked to do
-
-  Moving a tender (a verdict, the trash) is one appended line, never a
-  rewrite. TRASH: the auditor can take a tender out (pile = trash): it
-  leaves the queues and runs skip it. Restore appends the line it had
-  before. Delete forever is the one rewrite: the tender's lines are erased,
-  and one "deleted" line stays so the next run does not read it again.
+STORAGE, knowledge/kb/<group>/, append-only (a crash loses at most one
+tender): register.csv (one event per line; a tender's state is its last
+event), cases.jsonl (each case, written before its event), feedback.csv
+(the auditor's verdicts: clean -> base, confirmed -> stays out),
+award_not_found.jsonl, batches/ (what each run was asked). A verdict or the
+trash is one more line; restore appends the line the tender had before;
+delete forever is the one rewrite, leaving a "deleted" line.
 """
 
 
@@ -53,7 +32,6 @@ import csv
 import io
 import json
 import os
-import re
 import sys
 import time
 
@@ -66,25 +44,34 @@ from pipeline.settings import Settings
 from tools import paths
 
 
-# "observations" (requirements counted for level 2, removed 2026-11-30) is
-# kept as a column so the registers already written stay readable.
+# The register's columns ("observations" is always 0 now; old registers
+# keep the column).
 REG_COLS = ["at", "reference", "run_id", "pub_date", "event", "status",
             "pile", "score", "observations", "note"]
+
+# The auditor's verdict file's columns.
 FB_COLS = ["reference", "verdict", "note", "reviewer", "date"]
+
+# Routes that wait for the auditor.
 QUARANTINE_ROUTES = {"alert", "watch"}
-RECHECK = {"still_open", "award_not_found"}     # gated again on every run
-# A tender the auditor took out: in the trash, or deleted for good. Runs,
-# queues and verdicts leave it alone.
+
+# Statuses gated again on every run.
+RECHECK = {"still_open", "award_not_found"}
+
+# A tender the auditor took out (trash, or deleted for good): runs, queues
+# and verdicts leave it alone.
 GONE = {"trashed", "deleted"}
-PROGRESS = "TENDERLENS_PROGRESS"   # set by the update: print progress lines
-# Each case goes to cases.jsonl BEFORE its register event, so a crash never
-# leaves a tender registered as done with no case anywhere (the next run
-# would skip it).
+
+# Set by the update: print one line per tender read ("reading 3 of 9").
+PROGRESS = "TENDERLENS_PROGRESS"
 
 
-# ------------------------------------------------------------------ storage
 class KB:
+    """One family's knowledge base: its register, cases, verdicts, the
+    "award not found" list and the runs' settings."""
+
     def __init__(self, group, root=paths.KB):
+        """The family's files, created empty when missing."""
         self.dir = os.path.join(root, group)
         self.reg = os.path.join(self.dir, "register.csv")
         self.fb = os.path.join(self.dir, "feedback.csv")
@@ -106,16 +93,17 @@ class KB:
         return st
 
     def append_event(self, **ev):
+        """One more register line."""
         ev.setdefault("at", time.strftime("%Y-%m-%d %H:%M:%S"))
         with io.open(self.reg, "a", encoding="utf-8", newline="") as f:
             csv.DictWriter(f, fieldnames=REG_COLS,
                            extrasaction="ignore").writerow(ev)
 
     def append_case(self, run_id, batch, case):
+        """One more case line. After a line cut by a crash (no newline), a
+        newline first, so this case is not glued onto it."""
         line = json.dumps({"run_id": run_id, "batch": batch, "case": case},
                           ensure_ascii=False, default=str)
-        # A line cut by a crash has no newline; without this the next case
-        # would be glued onto it and lost with it.
         cut = False
         if os.path.exists(self.case_log) and os.path.getsize(self.case_log):
             with io.open(self.case_log, "rb") as f:
@@ -125,6 +113,7 @@ class KB:
             f.write(("\n" if cut else "") + line + "\n")
 
     def append_unawarded(self, entry):
+        """One more tender on the "award not found" list."""
         with io.open(self.unawarded, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
@@ -174,7 +163,7 @@ class KB:
                         if where(json.loads(line)) == ref:
                             continue
                     except (ValueError, KeyError, TypeError):
-                        pass             # a cut line stays as it was
+                        pass
                     keep.append(line)
             with io.open(path + ".tmp", "w", encoding="utf-8") as f:
                 f.writelines(keep)
@@ -189,16 +178,9 @@ def known_groups(root=paths.KB):
                   if os.path.exists(os.path.join(root, g, "register.csv")))
 
 
-# ----------------------------------------------------------- per-tender work
-def notice_meta(row):
-    raw = row.get(m1_screener.C_UNSPSC) or ""
-    code = ""
-    for t in re.split(r"[\r\n,;|\s]+", raw):
-        d = re.sub(r"\D", "", t)
-        if len(d) >= 4:
-            code = d
-            break
-    return code[:8], (row.get(m1_screener.C_PUB) or "").strip()[:10]
+def pub_date(row):
+    """A notice's publication date (YYYY-MM-DD)."""
+    return (row.get(m1_screener.C_PUB) or "").strip()[:10]
 
 
 def unawarded_entry(ref, row, s):
@@ -216,8 +198,9 @@ def unawarded_entry(ref, row, s):
                        if n.get("result") == "finding"]}
 
 
-# ------------------------------------------------------------------ commands
 def todo_list(notices, group, state):
+    """The family's tenders to check, oldest first: new ones, and those to
+    gate again (still open, award not found, documents now extracted)."""
     todo = []
     for ref in one_tender.select(notices, group):
         ev = state.get(ref)
@@ -225,8 +208,7 @@ def todo_list(notices, group, state):
                         and documents.tender_documents(ref))
                        or ev["status"] in RECHECK):
             continue
-        _, date = notice_meta(notices[ref])
-        todo.append((date or "9999", ref))
+        todo.append((pub_date(notices[ref]) or "9999", ref))
     return [ref for _, ref in sorted(todo)]
 
 
@@ -257,7 +239,7 @@ def reprocess_list(kb, notices, group, state, which):
         elif ref in judged:
             skipped.append(ref)
         else:
-            out.append((notice_meta(notices[ref])[1] or "9999", ref))
+            out.append((pub_date(notices[ref]) or "9999", ref))
     if skipped:
         print(f"  not re-run - judged by the auditor: {', '.join(skipped)}")
     if unknown:
@@ -268,7 +250,11 @@ def reprocess_list(kb, notices, group, state, which):
 
 
 def run(a):
-    kb = KB(a.group, a.kb_root)
+    """One run: gate each tender, read those to read, write each case then
+    its register line. The run's settings are written first, so every case
+    can be traced to what produced it. With no model, the run stops before
+    the tender and nothing is written for it: the next run starts there."""
+    kb = KB(a.group)
     s = Settings.from_args(a)
     notices, wstats, graph = one_tender.load_shared()
     if graph is None:
@@ -276,14 +262,10 @@ def run(a):
                  "python tenderlens.py awards --fetch first")
     state = kb.state()
     if a.reprocess:
-        # Only the tenders named: new ones wait for a plain run, so re-running
-        # one tender (with the agents, say) touches nothing else.
         todo = reprocess_list(kb, notices, a.group, state, a.reprocess)
         print(f"  re-run: {len(todo)} tender(s)")
     else:
         todo = todo_list(notices, a.group, state)
-    if a.limit:
-        todo = todo[:a.limit]
     n_base = sum(1 for e in state.values() if e["pile"] == "base")
     print(f"knowledge base: {n_base} tender(s) in base, "
           f"{sum(1 for e in state.values() if e['pile'] == 'quarantine')} "
@@ -292,8 +274,6 @@ def run(a):
         return
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    # The batch's settings, written before any tender: every case and event
-    # carries the stamp, so what produced it can always be told.
     with io.open(os.path.join(kb.batches, f"{stamp}_settings.json"), "w",
                  encoding="utf-8") as f:
         json.dump({"stamp": stamp, "argv": sys.argv[1:],
@@ -303,8 +283,6 @@ def run(a):
                    "reprocessed": list(a.reprocess or [])},
                   f, indent=1)
     cases, piles, gated = [], collections.Counter(), collections.Counter()
-    # Called by the update: one line per tender read, so the auditor's page
-    # can say "reading tender 3 of 9" (gating is cheap: no text is read).
     progress = os.environ.get(PROGRESS)
     if progress:
         to_read = sum(one_tender.gate(r, notices[r], graph)[0] == "process"
@@ -317,11 +295,11 @@ def run(a):
         if verdict != "process":
             ev = state.get(ref)
             if ev and ev["status"] == verdict:
-                continue                 # unchanged since the last run
+                continue
             if verdict == "award_not_found":
                 kb.append_unawarded(unawarded_entry(ref, row, s))
             kb.append_event(reference=ref, run_id=run_id,
-                            pub_date=notice_meta(row)[1], event="gated",
+                            pub_date=pub_date(row), event="gated",
                             status=verdict, pile="none", score=0,
                             observations=0, note=why)
             gated[verdict] += 1
@@ -332,8 +310,6 @@ def run(a):
         try:
             case = one_tender.run_one(ref, (notices, wstats, graph), s)
         except one_tender.AGENT_DOWN as e:
-            # Nothing written for this tender: the next run starts here.
-            # Answers already given are cached, so nothing is paid twice.
             print(f"\nstopped at {i}/{len(todo)}: the agents have no model "
                   f"({e}).\n  Run the same command again later (daily quotas "
                   f"reset); it continues from this tender.")
@@ -343,9 +319,9 @@ def run(a):
         case["pile"] = pile
         cases.append(case)
         piles[pile] += 1
-        kb.append_case(run_id, stamp, case)         # the case first,
-        kb.append_event(reference=ref, run_id=run_id,   # then the event
-                        pub_date=notice_meta(row)[1], event="processed",
+        kb.append_case(run_id, stamp, case)
+        kb.append_event(reference=ref, run_id=run_id,
+                        pub_date=pub_date(row), event="processed",
                         status=route, pile=pile, score=case["score"],
                         observations=0)
         if i % 25 == 0:
@@ -439,12 +415,13 @@ def delete_forever(kb, state, ref):
 
 
 def feedback(a):
-    kb = KB(a.group, a.kb_root)
+    """Apply the auditor's verdicts from feedback.csv (the latest on a tender
+    counts)."""
+    kb = KB(a.group)
     state = kb.state()
     applied = skipped = 0
     with io.open(kb.fb, encoding="utf-8", newline="") as f:
         rows = list(csv.DictReader(f))
-    # The latest verdict on a tender is the one that counts.
     latest = {(r.get("reference") or "").strip(): r for r in rows}
     for ref, fb in latest.items():
         verdict = (fb.get("verdict") or "").strip().lower()
@@ -458,7 +435,8 @@ def feedback(a):
 
 
 def status(a):
-    kb = KB(a.group, a.kb_root)
+    """What the knowledge base holds, by pile and status."""
+    kb = KB(a.group)
     state = kb.state()
     c = collections.Counter((e["pile"], e["status"]) for e in state.values())
     print(f"register: {len(state)} tender(s)")
@@ -467,12 +445,10 @@ def status(a):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    """Command line: a run, the verdicts, or the status of one family."""
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--group", required=True, help="UNSPSC-4 group, e.g. 2510")
-    ap.add_argument("--limit", type=int, default=0)
     settings.add_args(ap)
-    ap.add_argument("--kb-root", default=paths.KB,
-                    help="where knowledge bases live (one folder per group)")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--feedback", action="store_true")
     ap.add_argument("--reprocess", nargs="+", metavar="REF",
