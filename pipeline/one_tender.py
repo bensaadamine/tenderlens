@@ -9,7 +9,7 @@ From the command line, one tender with every agent's reasoning:
 
     python tenderlens.py tender cb-258-72766150 [--online --agent ...]
 
----------------------------------------------------------------- the chain
+The chain:
 
     M1 screen(notice)  ->  route + signals         (notice only, free)
     M2 audit(spec)     ->  brands, no equivalent   (documents)
@@ -43,9 +43,10 @@ def load_shared(verbose=True):
     if verbose:
         print(f"notices: {len(notices):,} ({time.time()-t:.0f}s)")
     graph = awards.load_graph()
-    if verbose:
-        print(f"awards: "
-              f"{'%s rows' % format(graph['rows'], ',') if graph else 'NOT LOADED (run: python tenderlens.py awards --fetch)'}")
+    if verbose and graph:
+        print(f"awards: {graph['rows']:,} rows")
+    elif verbose:
+        print("awards: NOT LOADED (run: python tenderlens.py awards --fetch)")
     return notices, wstats, graph
 
 
@@ -55,9 +56,8 @@ def load_shared(verbose=True):
 NO_CONTRACT_TYPES = {"request for information", "request for supply arrangement"}
 
 
-# an advance contract award notice names its supplier in advance and gives
-# other suppliers time to object; once awarded to that supplier,
-# no objection succeeded, and the auditor has nothing to add.
+# Why an advance contract award notice is not an audit case: its supplier
+# was named in advance, others could object, and none did.
 ACAN_REASON = ("advance contract award notice: the supplier was announced in "
                "advance and other suppliers could object")
 
@@ -76,9 +76,11 @@ def no_contract_reason(row):
     return None
 
 
+# What the gate decides, in words (not an audit case: cancelled, a request
+# for information or supply arrangement, an advance award notice).
 GATE = {
     "process": "awarded, with documents: an audit case",
-    "not_audit": "not an audit case",          # cancelled, RFI, supply arrangement
+    "not_audit": "not an audit case",
     "still_open": "still open: checked again on every run",
     "no_documents": "no documents to read",
     "award_not_found": "award not found: to check by hand",
@@ -86,6 +88,8 @@ GATE = {
 
 
 def gate(ref, row, graph):
+    """Read this tender or only record it? (decision, reason), from the
+    notice, the extracted files and the award file - no text is read."""
     why = no_contract_reason(row)
     if why == "the tender is still open":
         return "still_open", why
@@ -109,6 +113,9 @@ AGENT_DOWN = (m2_spec_auditor.AgentUnavailable,
 
 
 def run_one(ref, shared, s=None):
+    """M1 to M4 on one tender -> its case. A tender with no contract to
+    audit (cancelled, open, an advance award notice) is closed, its reason
+    said."""
     s = s or Settings()
     notices, wstats, graph = shared
     m1 = m1_screener.screen(ref, notices, wstats)
@@ -147,9 +154,8 @@ def run_one(ref, shared, s=None):
     return case
 
 
-def select(notices, group=None, refs=None):
-    if refs:
-        return [r for r in refs if r in notices]
+def select(notices, group=None):
+    """The notices of one family (all when no group), sorted."""
     out = []
     for ref, row in notices.items():
         code = awards.first_unspsc4(row.get(m1_screener.C_UNSPSC))
@@ -160,6 +166,7 @@ def select(notices, group=None, refs=None):
 
 
 def main():
+    """Command line: one tender, with every component's reasoning."""
     ap = argparse.ArgumentParser(description="One tender, with every agent's "
                                  "reasoning. Whole categories: "
                                  "python tenderlens.py run.")
