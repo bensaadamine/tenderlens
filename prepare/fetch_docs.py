@@ -380,7 +380,7 @@ def main():
                     help="the families (UNSPSC-4 codes), comma separated")
     a = ap.parse_args()
     if not os.path.exists(paths.TENDERS):
-        sys.exit(f"missing {paths.TENDERS} - run prepare profile first")
+        sys.exit(f"missing {paths.TENDERS} - run prepare notices first")
     families = {g.strip() for g in a.only.split(",") if g.strip()}
     os.makedirs(paths.DOCS, exist_ok=True)
     jobs = plan(families)

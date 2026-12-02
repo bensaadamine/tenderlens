@@ -78,7 +78,7 @@ No `pandas` needed: the pipeline is the standard library plus those packages.
 
 **Offline.** `python tenderlens.py --offline <command>` takes model answers from the caches only: a missing one is reported, never paid, and no key is needed.
 
-**Network is needed only on Windows**: downloads (`prepare profile`, `prepare docs`, `prepare laws`, `awards --fetch`), Wikidata (`--online`), Groq (`--agent`, `--m3-agent`, `--m4-checks`, `splits --agent`).
+**Network is needed only on Windows**: downloads (`prepare notices`, `prepare docs`, `prepare laws`, `awards --fetch`), Wikidata (`--online`), Groq (`--agent`, `--m3-agent`, `--m4-checks`, `splits --agent`).
 
 ---
 
@@ -96,7 +96,7 @@ Writes `results/demo/<stamp>/summary.txt` (the table).
 First time, for one category (example 2510, motor vehicles):
 
 ```bash
-python tenderlens.py prepare profile                  # notices feed (reuses data/tenders.csv)
+python tenderlens.py prepare notices                  # notices feed (reuses data/tenders.csv)
 python tenderlens.py prepare docs --only 2510
 python tenderlens.py prepare text                     # extract text -> data/text/ (new PDFs: Docling)
 python tenderlens.py awards --fetch                   # award notices, once

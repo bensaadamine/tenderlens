@@ -1,1 +1,1 @@
-"""Data preparation, in order: profile, docs, text; laws (the official law texts)."""
+"""Data preparation, in order: notices, docs, text; laws (the official law texts)."""

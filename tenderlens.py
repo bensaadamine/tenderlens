@@ -18,7 +18,7 @@ TENDERLENS - the one command. Every part of the system starts here.
     python tenderlens.py awards --fetch            download the award notices (once)
     python tenderlens.py splits [--agent]          purchases split under the $25,000 limit
                                                    (award file only; agent 3)
-    python tenderlens.py prepare profile|docs|text|laws [...]
+    python tenderlens.py prepare notices|docs|text|laws [...]
                                                    data preparation, in that order
     python tenderlens.py prepare laws              the law texts for the rules assistant
     python tenderlens.py ask "question" [--offline] the rules assistant, in a terminal
@@ -56,7 +56,7 @@ COMMANDS = {
 EVALS = {"m2": "tests.m2_eval", 
          "laws": "tests.law_eval",
          "splits": "tests.split_eval"}
-PREPARE = {"profile": "prepare.profile_tenders", 
+PREPARE = {"notices": "prepare.fetch_notices", 
            "docs": "prepare.fetch_docs",
            "text": "prepare.extract_text", 
            "laws": "prepare.fetch_laws"}

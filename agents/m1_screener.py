@@ -78,7 +78,7 @@ def parse_date(s):
 def load_notices(path=TENDERS):
     """Every notice of the feed: {reference: row}."""
     if not os.path.exists(path):
-        raise SystemExit(f"missing {path} - run prepare/profile_tenders.py")
+        raise SystemExit(f"missing {path} - run: python tenderlens.py prepare notices")
     out = {}
     with io.open(path, encoding="utf-8-sig", errors="replace",
                  newline="") as f:

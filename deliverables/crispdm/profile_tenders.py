@@ -1,24 +1,18 @@
 """
-CANADA - STEP 1: profile the tender notices.
-
+THE NOTICE PROFILE (CRISP-DM, data understanding) - the project's first look
+at CanadaBuys's tender notices. Not part of the system: it reads
+data/tenders.csv (python tenderlens.py prepare notices) and prints a report.
 
 Answers:
   A. What is being bought, and by which procurement method?
-  B. Bidding windows - publication to closing, per method. The legal-floor
-     signal, computable here with no extra data.
+  B. Bidding windows - publication to closing, per method.
   C. limitedTenderingReason - the buyer's written justification for avoiding
-     competition. This replaces the single-bidder signal we lost.
+     competition.
   D. Attachment coverage - what fraction of tenders we can actually read.
-  E. Category depth - which UNSPSC groups have enough peers to compare
-     specifications within. This sets the project scope.
+  E. Category depth - which UNSPSC groups have enough tenders; it wrote the
+     project's first scope, data/selected_unspsc4.json.
 
-Run:
-    pip install requests
-    python tenderlens.py prepare profile
-
-It reuses data/tenders.csv if present, otherwise downloads it (185 MB).
-If you already have it from the spike, copy it in first:
-    copy ..\\canada\\canada_spike\\all_tenders.csv data\\tenders.csv
+    python -m deliverables.crispdm.profile_tenders
 """
 
 
@@ -29,13 +23,9 @@ import re
 from collections import Counter, defaultdict
 from datetime import datetime
 
-import requests
 from tools import paths
 
 csv.field_size_limit(10_000_000)
-
-FEED = ("https://canadabuys.canada.ca/opendata/pub/"
-        "tenderNoticeComplete-avisAppelOffresComplet.csv")
 
 C = {  # the columns we care about, by their bilingual names
     "ref": "referenceNumber-numeroReference",
@@ -83,21 +73,6 @@ def first_unspsc(raw):
     return None
 
 
-def download(path):
-    print(f"Downloading tender notices (~185 MB)...")
-    with requests.get(FEED, stream=True, timeout=900,
-                      headers={"User-Agent": "TenderLens/0.1"}) as r:
-        r.raise_for_status()
-        with open(path, "wb") as f:
-            done = 0
-            for chunk in r.iter_content(1 << 20):
-                f.write(chunk)
-                done += len(chunk)
-                if done % (20 << 20) < (1 << 20):
-                    print(f"  {done/1e6:.0f} MB")
-    print(f"  saved {os.path.getsize(path)/1e6:.0f} MB\n")
-
-
 def parse_date(s):
     if not s:
         return None
@@ -134,7 +109,8 @@ def main():
     os.makedirs(args.out, exist_ok=True)
 
     if not os.path.exists(args.tenders):
-        download(args.tenders)
+        raise SystemExit(f"missing {args.tenders} - run: python tenderlens.py "
+                         f"prepare notices")
 
     rows = []
     with open(args.tenders, encoding="utf-8-sig", errors="replace",
