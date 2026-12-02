@@ -15,7 +15,7 @@ from agents import split_agent as sa
 from tools import awards
 
 FAILS = 0
-C = awards.CONTRACT_COLUMNS
+C = awards.COLUMNS
 BUYER = "Public Works"
 # (contract, date, value, method, title, supplier, category)
 ROWS = [

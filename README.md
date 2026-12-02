@@ -97,7 +97,7 @@ First time, for one category (example 2510, motor vehicles):
 
 ```bash
 python tenderlens.py prepare profile                  # notices feed (reuses data/tenders.csv)
-python tenderlens.py prepare docs --only 2510 --per-cat 0
+python tenderlens.py prepare docs --only 2510
 python tenderlens.py prepare text                     # extract text -> data/text/ (new PDFs: Docling)
 python tenderlens.py awards --fetch                   # award notices, once
 python tenderlens.py run --group 2510 --online        # its past tenders, rules only (free)

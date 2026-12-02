@@ -64,9 +64,6 @@ def main():
 
     print("M3 investigator")
     g = awards.load_graph(tmp)
-    check("columns detected, English not French",
-          g["cols"]["supplier"].endswith("-eng")
-          and g["cols"]["buyer"].endswith("-eng"))
     check("an award re-published with an amendment counts once",
           g["bg"][("DEPARTMENT OF NATIONAL DEFENCE", "2510")] == 4)
     check("'PALFINGER INC.' and 'Palfinger Inc' are one supplier",

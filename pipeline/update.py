@@ -170,8 +170,8 @@ def main():
         mark("download", "done", "notices and awards downloaded")
 
     for step_id, args, done in (
-            ("docs", ("prepare", "docs", "--only", ",".join(groups),
-                      "--per-cat", "0"), "new tenders' documents downloaded"),
+            ("docs", ("prepare", "docs", "--only", ",".join(groups)),
+             "new tenders' documents downloaded"),
             ("text", ("prepare", "text"), "text extracted")):
         mark(step_id, "start")
         code, lines = call(*args)
