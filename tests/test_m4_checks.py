@@ -2,7 +2,7 @@
 M4's checks (agents/m4_checks.py), with a fake award look-up - no text, no
 award file, no network, no tokens. Checks what must hold: the check runs
 only when there is a brand finding and a winner, and the winner's other
-awards (with the spellings M3 accepted) are shown but never scored.
+awards (with the spellings M3 accepted) are shown but never counted.
 
     python -m tests.test_m4_checks
 """
@@ -98,9 +98,9 @@ def main():
     f = finder()
     case = run(m2(lettered), find=f)
     base = m4.build_case(M1, m2(lettered), M3)
-    check("winner's award titles are shown, never scored",
-          case["score"] == base["score"] and case["route"] == base["route"]
-          and "not scored" in case["narrative"]
+    check("winner's award titles are shown, never counted",
+          case["claims"] == base["claims"] and case["route"] == base["route"]
+          and "not counted" in case["narrative"]
           and case["m4_checks"]["checks"] == 1)
     check("every brand finding is searched in the winner's awards",
           [x[0] for x in f.log] == ["Honda"])

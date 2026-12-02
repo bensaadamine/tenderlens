@@ -265,7 +265,7 @@ def _check_sources(findings, docs, trace):
         bad += bool(s.get("line")) and not s["checked"]
     if bad:
         trace.append(f"{bad} finding(s) quote words not found in the "
-                     f"documents - they will not score")
+                     f"documents - they will not count")
 
 
 def _finish(reference, l1, trace, docs=None):

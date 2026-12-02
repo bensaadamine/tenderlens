@@ -47,5 +47,5 @@ def add_args(ap):
                          "winner are the same company (LLM, Windows)")
     ap.add_argument("--m4-checks", action="store_const", const="fixed",
                     help="before ranking a case with a brand finding, M4 "
-                         "sends the finding back to the M2 agent and the "
-                         "winner's spellings to the M3 agent (LLM, Windows)")
+                         "shows the winner's other awards whose title "
+                         "mentions the brand (award file, no model)")

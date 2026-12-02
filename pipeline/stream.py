@@ -44,8 +44,8 @@ from pipeline.settings import Settings
 from tools import paths
 
 
-# The register's columns ("observations" is always 0 now; old registers
-# keep the column).
+# The register's columns ("score" and "observations" are always 0 now; old
+# registers keep the columns).
 REG_COLS = ["at", "reference", "run_id", "pub_date", "event", "status",
             "pile", "score", "observations", "note"]
 
@@ -322,7 +322,7 @@ def run(a):
         kb.append_case(run_id, stamp, case)
         kb.append_event(reference=ref, run_id=run_id,
                         pub_date=pub_date(row), event="processed",
-                        status=route, pile=pile, score=case["score"],
+                        status=route, pile=pile, score=0,
                         observations=0)
         if i % 25 == 0:
             print(f"  {i:4d}/{len(todo)}")

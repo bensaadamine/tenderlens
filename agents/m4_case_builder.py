@@ -1,53 +1,34 @@
 """
 M4 CASE BUILDER - fuses what M1, M2 and M3 found about ONE tender into a
-case: every claim with its source, a score, a route (alert / watch / close)
-and the case page text.
+case: every claim with its source, a route (alert / watch / close) and the
+case page text.
 
     A claim counts only if its source can be opened and its words were
-    checked; otherwise it is shown, unverified, and scores nothing.
-    Only a brand required without an equivalent can make an ALERT. What the
-    buyer declared (an advance notice, limited tendering) and context
-    (supplier history, no trade agreement) rank a case but never make one.
-    It never says "fraud": a person decides.
-
-The weights are an ordering, not a probability: there is no ground truth
-yet to fit them.
+    checked; otherwise it is shown, unverified, and counts for nothing.
+    The route is three rules on the brands found in the documents:
+        alert  two brands required without an equivalent, or a brand that
+               is the winner's
+        watch  one brand
+        close  everything else
+    What the buyer declared (an advance notice, limited tendering), the
+    notice dates and context (supplier history, no trade agreement) are
+    shown on the case, never route it. It never says "fraud": a person
+    decides.
 """
 
 
 from tools import names as names_
 
-# points per kind of claim: an ordering, not a probability
-WEIGHTS = {
-    "brand_without_equivalent": 3,
-    "brand_matches_winner": 3,
-    "acan": 2,
-    "limited_tendering_method": 2,
-    "short_window": 1,
-    "no_trade_agreement": 1,
-    "recurring_supplier": 1,
-    "dependent_supplier": 2,
-}
-# brand findings counted at most: five brands in one spec are one habit
-CAPS = {"brand_without_equivalent": 2}
-# points for an alert (from document findings alone), and for a watch
-ALERT, WATCH = 5, 2
-# most serious first
+# alert, watch, close: most serious first
 ROUTE_ORDER = {"alert": 0, "watch": 1, "close": 2}
-# declared by the buyer: ranks a case, never queues it alone
-DECLARED = {"acan", "limited_tendering_method"}
-# context: ranks a case, never lifts it to watch
-CONTEXT_ONLY = {"no_trade_agreement"}
-# supplier history: scores only with a document finding
-CONTEXT_KINDS = {"recurring_supplier", "dependent_supplier"}
 # how the case page names each kind of reason
 NATURE = {
+    "brand_without_equivalent": "Found in the documents",
+    "brand_matches_winner": "Found in the documents + award",
     "acan": "Declared by the buyer",
     "limited_tendering_method": "Declared by the buyer",
     "short_window": "From the notice dates",
     "no_trade_agreement": "Context",
-    "brand_without_equivalent": "Found in the documents",
-    "brand_matches_winner": "Found in the documents + award",
     "recurring_supplier": "Award history",
     "dependent_supplier": "Award history",
 }
@@ -99,15 +80,18 @@ def _verified(src):
 
 
 def build_case(m1, m2, m3, followups=None):
-    """One tender's case: claims, score, route and page text."""
+    """One tender's case: claims, route and page text."""
     award = (m3 or {}).get("award") or {}
     claims = collect_claims(m1, m2, m3)
     claims += winner_claims(m2, award)
     for c in claims:
         c["source_attached"] = _attached(c.get("source"))
         c["verified"] = _verified(c.get("source"))
-    score, breakdown = score_claims(claims)
-    route = decide_route(claims, score)
+        if not c["verified"]:
+            c["unverified_because"] = (
+                "its words were not found in the source"
+                if c["source_attached"] else "no checkable source")
+    route = decide_route(claims)
     return {
         "reference": (m1 or {}).get("reference") or (m2 or {}).get("reference"),
         "title": (m1 or {}).get("title", ""),
@@ -115,8 +99,7 @@ def build_case(m1, m2, m3, followups=None):
         "method": (m1 or {}).get("method", ""),
         "published": (m1 or {}).get("published", ""),
         "route": route,
-        "score": score,
-        "breakdown": breakdown,
+        "brands": len(brand_claims(claims)),
         "claims": claims,
         "narrative": narrative_plain(route, claims, award, m2, followups),
         "followups": list(followups or []),
@@ -186,51 +169,20 @@ def winner_claims(m2, award):
     return out
 
 
-def score_claims(claims):
-    """Points for each claim, and the case's total."""
-    has_doc_evidence = any(c["verified"] and c.get("agent") in ("M2", "M4")
-                           for c in claims)
-    used = {"brand_without_equivalent": 0}
-    breakdown, score = [], 0
-    for c in claims:
-        k = c["kind"]
-        w = WEIGHTS.get(k, 0)
-        why = None
-        if not c["verified"]:
-            w, why = 0, ("its words were not found in the source"
-                         if c["source_attached"] else "no checkable source")
-        elif k in CONTEXT_KINDS and not has_doc_evidence:
-            w, why = 0, "context only - no document finding to attach to " \
-                        "(decision 4)"
-        elif k == "brand_without_equivalent":
-            if used[k] >= CAPS[k]:
-                w, why = 0, "cap reached - repetition is not corroboration"
-            used[k] += 1
-        c["points"] = w
-        if why:
-            c["not_scored_because"] = why
-        score += w
-        breakdown.append((k, w))
-    return score, breakdown
+def brand_claims(claims):
+    """The verified brand findings: brands required without an equivalent."""
+    return [c for c in claims
+            if c["verified"] and c["kind"] == "brand_without_equivalent"]
 
 
-def decide_route(claims, score):
-    """Alert, watch or close."""
-    can_alert = any(c["verified"] and c["kind"] in
-                    ("brand_without_equivalent", "brand_matches_winner")
-                    for c in claims)
-    has_other = any(c.get("points") and c["kind"] not in DECLARED
-                    and c["kind"] not in CONTEXT_ONLY
-                    for c in claims)
-    doc_score = sum(c.get("points") or 0 for c in claims
-                    if c.get("agent") in ("M2", "M4"))
-    if doc_score >= ALERT and can_alert:
+def decide_route(claims):
+    """Alert: two brands, or a brand that is the winner's; watch: one
+    brand; close: everything else."""
+    if len(brand_claims(claims)) >= 2 or any(
+            c["verified"] and c["kind"] == "brand_matches_winner"
+            for c in claims):
         return "alert"
-    bar = score - sum(c.get("points") or 0 for c in claims
-                      if c["kind"] in CONTEXT_ONLY)
-    if bar >= WATCH and has_other:
-        return "watch"
-    return "close"
+    return "watch" if brand_claims(claims) else "close"
 
 
 # brand names listed on the case page
@@ -245,14 +197,13 @@ def narrative_plain(route, claims, award, m2, followups=None):
     for c in claims:
         c["plain"] = plain_text(c, award)
         c["nature"] = NATURE.get(c["kind"], "Context")
-    scored = sorted([c for c in claims if c.get("points")],
-                    key=lambda c: -c["points"])
+    shown = shown_claims(claims)
     m2 = m2 or {}
-    out = [_headline(route, scored)]
-    if scored:
+    out = [_headline(route, shown)]
+    if shown:
         out.append("\nWhy it is listed" if route != "close"
                    else "\nSignals on record")
-        out += [f"- {c['plain']} ({c['nature']}.)" for c in scored[:6]]
+        out += [f"- {c['plain']} ({c['nature']}.)" for c in shown[:6]]
     gaps = _gaps(m2, award)
     if gaps:
         out += ["\nWhat we could not check"] + [f"- {g}" for g in gaps]
@@ -267,14 +218,23 @@ def narrative_plain(route, claims, award, m2, followups=None):
     return "\n".join(out)
 
 
-def _headline(route, scored):
+def shown_claims(claims):
+    """The verified claims, documents first, then what the buyer declared,
+    the notice dates and context."""
+    order = list(NATURE)
+    return sorted((c for c in claims
+                   if c["verified"] and c["kind"] in NATURE),
+                  key=lambda c: order.index(c["kind"]))
+
+
+def _headline(route, shown):
     """The case page's first sentence, by route."""
     if route == "alert":
         return ("The competition on this contract does not appear to have "
                 "been genuine.")
     if route == "watch":
         return "This contract is worth an auditor's review."
-    if scored:
+    if shown:
         return ("Not in the audit queue: the only signals are what the buyer "
                 "declared on the notice, or context. Kept for ranking.")
     return ("No checkable signal suggests the competition on this "

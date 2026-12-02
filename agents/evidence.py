@@ -28,7 +28,7 @@ class Evidence:
 
 @dataclass
 class Finding:
-    """One thing a component found; only a checked source can score (M4)."""
+    """One thing a component found; only a checked source counts (M4)."""
     # what was found: brand_without_equivalent, recurring_supplier...
     kind: str
     # 0 the notice, 1 the documents, 3 the award history

@@ -14,7 +14,7 @@ The chain:
     M1 screen(notice)  ->  route + signals         (notice only, free)
     M2 audit(spec)     ->  brands, no equivalent   (documents)
     M3 investigate     ->  award, buyer->supplier  (award notices)
-    M4 build_case      ->  alert / watch / close   (fuses, verifies, scores)
+    M4 build_case      ->  alert / watch / close   (fuses, verifies, routes)
 
 Each component works on one tender; batching belongs to the tools, so
 the shared data - notices, awards - is loaded once here and handed to each
@@ -180,16 +180,14 @@ def main():
     except AGENT_DOWN as e:
         print(f"\nstopped: {e}")
         return 1
-    print(f"\n{c['reference']}  ->  {c['route'].upper()}  "
-          f"(score {c['score']})\n")
+    print(f"\n{c['reference']}  ->  {c['route'].upper()}\n")
     print(c["narrative"])
     print()
     for x in c["claims"]:
         mark = "+" if x["verified"] else "?"
-        print(f" {mark} [{x.get('agent')} {x['kind']} {x.get('points', 0)}pt] "
-              f"{x['claim'][:110]}")
-        if x.get("not_scored_because"):
-            print(f"      not scored: {x['not_scored_because']}")
+        print(f" {mark} [{x.get('agent')} {x['kind']}] {x['claim'][:110]}")
+        if x.get("unverified_because"):
+            print(f"      not counted: {x['unverified_because']}")
     print()
     for k in ("M1", "M2", "M3", "M4"):
         v = c["trace"].get(k)

@@ -20,7 +20,7 @@ import time
 from pipeline.stream import (FB_COLS, KB, apply_verdict, delete_forever,
                              known_groups, restore, to_trash)
 from tools import documents
-from agents.m4_case_builder import ROUTE_ORDER
+from agents.m4_case_builder import ROUTE_ORDER, brand_claims
 from tools import paths
 
 KB_ROOT = paths.KB
@@ -79,7 +79,7 @@ def tenders(group, trash=False):
                     "pile": ev["pile"], "status": ev["status"],
                     "verdict": JUDGED.get(ev["status"]), "case": case,
                     "rules_only": ev["run_id"][:15] in rules,
-                    "score": case["score"] if case else int(ev["score"] or 0),
+                    "brands": len(brand_claims(case["claims"])) if case else 0,
                     "since": ev["at"]})
     return out
 
@@ -96,10 +96,12 @@ def rules_only_runs(kb):
 
 
 def ranked(rows):
-    """Alert first, then watch, then close; higher score first."""
+    """Alert first, then watch, then close; more brands first; newest
+    first."""
+    rows = sorted(rows, key=lambda t: (t["pub_date"] or "", t["reference"]),
+                  reverse=True)
     return sorted(rows, key=lambda t: (
-        ROUTE_ORDER[t["case"]["route"]] if t["case"] else 3, -t["score"],
-        t["reference"]))
+        ROUTE_ORDER[t["case"]["route"]] if t["case"] else 3, -t["brands"]))
 
 
 def to_review(t):

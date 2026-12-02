@@ -1,7 +1,7 @@
 """
 M4 CHECKS - before a case with a brand finding is ranked: the winner's
 other awards whose title mentions the brand are shown to the auditor, never
-scored. The winner's other spellings are checked by the M3 agent itself
+counted. The winner's other spellings are checked by the M3 agent itself
 (--m3-agent). A tender without a brand finding is never checked.
 """
 
@@ -58,7 +58,7 @@ def _winner_awards(m3, find, text):
     n, lines = res.get("count", 0), res.get("lines", [])
     page = (f"Other awards to the winner whose title mentions '{text}': "
             + (f"{n}, e.g. " + " / ".join(lines[:2]) if n else "none")
-            + " (shown for the auditor, not scored).")
+            + " (shown for the auditor, not counted).")
     obs = f"{n} award(s)" + ("\n" + "\n".join(lines) if lines else "")
     return {"tool": "winner_awards", "text_searched": text, "count": n,
             "lines": lines, "text": page}, obs

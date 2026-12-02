@@ -40,6 +40,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from interface import data, jobs
+from agents.m4_case_builder import shown_claims
 from tools import laws
 
 app = FastAPI(title="TenderLens")
@@ -101,8 +102,7 @@ def claim_who(x):
 
 def reasons(c, n=2):
     """The case's strongest claims, in plain words."""
-    best = sorted((x for x in c["claims"] if x.get("verified")),
-                  key=lambda x: -x.get("points", 0))[:n]
+    best = shown_claims(c["claims"])[:n]
     return [(plain_claim(x.get("plain") or x["claim"]), claim_who(x))
             for x in best]
 
@@ -462,8 +462,7 @@ def base(g: str, pile: str = "all"):
         read_as = "Rules only" if t["rules_only"] else "With the agents"
         lines.append(f"<tr><td class=mono>{name}</td><td>{e(t['pub_date'])}"
                      f"</td><td>{e(c['title'] if c else '')}</td><td>"
-                     f"{state(t)}</td><td>{read_as}</td><td class=r>"
-                     f"{t['score']}</td></tr>")
+                     f"{state(t)}</td><td>{read_as}</td></tr>")
     body = (
         "<dl class=setups><dt>Base</dt><dd>Closed tenders: the family's "
         "history.</dd><dt>Quarantine</dt><dd>Alert and watch cases, kept "
@@ -471,8 +470,8 @@ def base(g: str, pile: str = "all"):
         "to read.</dd><dt>Rules only</dt><dd>Read by the rules alone: the "
         "family's past tenders, read for free on its first run.</dd>"
         "<dt>With the agents</dt><dd>Every new tender since.</dd></dl>"
-        + tbl(["Reference", "Published", "Title", "State", "Read as",
-               "Score"], lines, right=(5,)))
+        + tbl(["Reference", "Published", "Title", "State", "Read as"],
+              lines))
     head = page_head(
         f"{g} knowledge base",
         "Every tender of the family, in the order it arrived.",
@@ -533,11 +532,10 @@ def evidence(c, ref, docs):
                               f"document at this line'><mark>{text}</mark></a>")
             else:
                 quote_html = f"<span class=quote><mark>{text}</mark></span>"
-        status = ("" if x.get("verified") else " Not verified, so not scored.")
+        status = ("" if x.get("verified") else " Not verified, so not counted.")
         out.append(
             f"<div class=evidence><div class=top>{claim_who(x)}"
-            f"<span>{e(x.get('nature') or x.get('agent'))}, "
-            f"{x.get('points', 0)} point{'s' if x.get('points') != 1 else ''}"
+            f"<span>{e(x.get('nature') or x.get('agent'))}"
             f".{status}</span></div><div class=claim>"
             f"{e(plain_claim(x.get('plain') or x['claim']))}</div>{quote_html}"
             f"<div class=where>From {e(where)}</div>{rule_links(x.get('kind'))}"
@@ -619,8 +617,7 @@ def facts_box(c, ref):
     award = c.get("award") or {}
     return (f"<div class=box><h3>Facts</h3><dl class=facts>"
             f"<dt>Route</dt><dd>{sev(c)}</dd>"
-            f"<dt>Score</dt><dd>{c['score']} <span class=muted>(orders the "
-            f"queue)</span></dd><dt>Buyer</dt><dd>{e(c.get('entity'))}</dd>"
+            f"<dt>Buyer</dt><dd>{e(c.get('entity'))}</dd>"
             f"<dt>Method</dt><dd>{e(c.get('method'))}</dd>"
             f"<dt>Published</dt><dd>{e(c.get('published'))}</dd>"
             f"<dt>Winner</dt><dd>{e(award.get('supplier') or 'unknown')}</dd>"

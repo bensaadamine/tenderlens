@@ -69,7 +69,7 @@ def main():
             try:
                 c = one_tender.run_one(ref, shared, Settings(
                     online=online, **SETUPS[name]))
-                routes[name, ref] = f"{c['route']} {c['score']}"
+                routes[name, ref] = c["route"]
             except one_tender.AGENT_DOWN as e:
                 routes[name, ref] = ("not in cache" if a.offline
                                      else "no model")
@@ -88,7 +88,7 @@ def main():
                      + "".join(f"{routes[n, ref]:14}" for n in a.setups))
     lines += ["", f"{'model tokens paid':{19 + w}}  "
               + "".join(f"{tokens[n]:<14,}" for n in a.setups),
-              "", "(route and score; tokens are 0 when every answer came "
+              "", "(route; tokens are 0 when every answer came "
               "from the cache)", "", "agent answers by model:"]
     lines += [f"  {n:8} " + (", ".join(f"{k} {v}" for k, v in
                                       sorted(models[n].items())) or "none")

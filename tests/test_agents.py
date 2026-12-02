@@ -120,11 +120,11 @@ def main():
           "brand": "Palfinger", "source": src}
 
     c = m4.build_case(m1, {"readable": True, "findings": [l1]}, r)
-    pts = {x["kind"]: x.get("points") for x in c["claims"]}
+    kinds = {x["kind"] for x in c["claims"]}
     check("brand named in the spec == awarded supplier -> cross-check",
-          "brand_matches_winner" in pts)
-    check("context counts once there is document evidence",
-          pts.get("dependent_supplier") == 2)
+          "brand_matches_winner" in kinds)
+    check("context is shown on the case",
+          "dependent_supplier" in kinds and "Award history" in c["narrative"])
     check("level 1 + winner match + context -> ALERT", c["route"] == "alert")
     check("the narrative never says 'fraud' (decision 3)",
           "fraud" not in c["narrative"].lower())
@@ -134,8 +134,8 @@ def main():
           c1["route"] == "watch")
 
     c2 = m4.build_case(m1, {"readable": True, "findings": []}, r)
-    check("context alone scores nothing (decision 4)",
-          c2["score"] == 0 and c2["route"] == "close")
+    check("context alone makes no case (decision 4)",
+          c2["brands"] == 0 and c2["route"] == "close")
 
     l2 = {"level": 2, "kind": "extreme_threshold", "confidence": "low",
           "claim": "x", "source": {"file": "f", "where": "s", "line": "q",
@@ -148,15 +148,16 @@ def main():
     nosrc = dict(l1, source={"file": "rfp.pdf", "where": "p1",
                              "line": None})
     c4 = m4.build_case(m1, {"readable": True, "findings": [nosrc]}, None)
-    check("a claim with no quoted line is unverified and scores nothing",
-          c4["score"] == 0 and c4["claims"][0]["verified"] is False)
+    check("a claim with no quoted line is unverified and counts for nothing",
+          c4["route"] == "close" and c4["claims"][0]["verified"] is False)
 
     unchecked = dict(l1, source=dict(src, checked=False))
     c6 = m4.build_case(m1, {"readable": True, "findings": [unchecked]}, None)
-    check("a quote not found in its document is unverified, scores nothing",
-          c6["score"] == 0 and c6["claims"][0]["source_attached"]
+    check("a quote not found in its document is unverified, counts for "
+          "nothing", c6["route"] == "close"
+          and c6["claims"][0]["source_attached"]
           and not c6["claims"][0]["verified"]
-          and "not found" in c6["claims"][0]["not_scored_because"])
+          and "not found" in c6["claims"][0]["unverified_because"])
 
     alpha = dict(l1, brand="Alpha")
     split_m3 = {"award": {"supplier": "Bravo Trucks Ltd",
@@ -187,27 +188,27 @@ def main():
 
     many = [dict(l1, brand=f"B{i}") for i in range(5)]
     c5 = m4.build_case(m1, {"readable": True, "findings": many}, None)
-    check("5 lock-in brands capped at 2 - repetition is not corroboration",
-          c5["score"] == 6)
+    check("2 or more lock-in brands -> ALERT",
+          c5["route"] == "alert" and c5["brands"] == 5)
 
     acan = {"reference": "cb-x", "signals": [
         {"signal": "acan", "weight": "strong", "why": "w",
          "evidence": "Advance Contract Award Notice"}]}
     c6 = m4.build_case(acan, {"readable": False, "findings": []}, None)
-    check("a DECLARED ACAN alone -> CLOSE, keeps its score for ranking",
-          c6["route"] == "close" and c6["score"] == 2)
+    check("a DECLARED ACAN alone -> CLOSE, shown on the case",
+          c6["route"] == "close" and "Declared by the buyer" in c6["narrative"])
     acan2 = {"reference": "cb-x", "signals": acan["signals"] + [
         {"signal": "short_window", "weight": "weak", "why": "w",
          "evidence": "11 days"}]}
     c7 = m4.build_case(acan2, {"readable": False, "findings": []}, None)
-    check("ACAN + a short window -> WATCH, never ALERT",
-          c7["route"] == "watch")
+    check("ACAN + a short window -> CLOSE (no brand found)",
+          c7["route"] == "close")
     acan3 = {"reference": "cb-x", "signals": acan["signals"] + [
         {"signal": "no_trade_agreement", "weight": "weak", "why": "w",
          "evidence": "*None"}]}
     c8 = m4.build_case(acan3, {"readable": False, "findings": []}, None)
     check("ACAN + no trade agreement -> CLOSE (context only)",
-          c8["route"] == "close" and c8["score"] == 3)
+          c8["route"] == "close")
 
     # ---- one way to read names (tools/names.py), three explicit rules
     from tools import names
