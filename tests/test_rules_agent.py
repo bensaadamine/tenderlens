@@ -64,29 +64,28 @@ def main():
     check("read gives a passage and its neighbours in the same text",
           [p["id"] for p in idx.read(ids[0])] == ids)
 
-    plan = {"search": "divide procurement requirements"}
     good = {"answer": "No: dividing a purchase to avoid the rules is barred.",
             "citations": [{"id": ids[0], "quote": "divide procurement "
                            "requirements in order to avoid the obligations"}]}
     r = ra.ask_rules("Can a buyer split a purchase?", idx,
-                     ask=script(plan, good), embed=no_embed_default)
-    check("plan, search, answer: a quote found word for word is accepted",
+                     ask=script(good), embed=no_embed_default)
+    check("search, answer: a quote found word for word is accepted",
           r["answer"].startswith("No") and r["citations"][0]["id"] == ids[0]
-          and r["search"] == plan["search"] and r["steps"] == 2
-          and r["stop_reason"] == "answered")
-    check("the planned words reach the search",
-          ids[0] in [p["id"] for p in r["passages"]])
+          and r["steps"] == 1 and r["stop_reason"] == "answered")
+    check("the question alone finds the passage (no planning call)",
+          ids[0] in [p["id"] for p in r["passages"]]
+          and not hasattr(ra.prompts, "RULES_PLAN"))
 
     bad = {"answer": "Yes.", "citations": [
         {"id": ids[0], "quote": "a buyer may always split a purchase"}]}
-    r = ra.ask_rules("Can a buyer split?", idx, ask=script(plan, bad, good), embed=no_embed_default)
+    r = ra.ask_rules("Can a buyer split?", idx, ask=script(bad, good), embed=no_embed_default)
     check("an invented quote is refused; the second try, told why, passes",
           r["answer"].startswith("No")
           and any("refused" in t and "not in that passage" in t
                   for t in r["trace"]))
 
     r = ra.ask_rules("Can a buyer split?", idx, ask=script(
-        plan, {"answer": "No.", "citations": [{"id": "rules:99",
+        {"answer": "No.", "citations": [{"id": "rules:99",
                                                "quote": "x y z"}]},
         {"answer": "No.", "citations": []}))
     check("a passage not shown, then no citation: no answer after two tries",
@@ -95,7 +94,7 @@ def main():
           and any("not one of the passages shown" in t for t in r["trace"]))
 
     r = ra.ask_rules("What colour is the sky?", idx, ask=script(
-        {"search": "sky colour"}, {"not_found": "the texts are silent"}))
+        {"not_found": "the texts are silent"}))
     check("not_found is kept", r["not_found"] == "the texts are silent")
 
     def down(system, user):
@@ -140,7 +139,7 @@ def main():
                      qvec=fake_embed(["brand"], "query")[0])[0]["how"]
           == "keywords + meaning")
     idx.vecs = None
-    r = ra.ask_rules("Can a buyer split?", idx, ask=script(plan, good),
+    r = ra.ask_rules("Can a buyer split?", idx, ask=script(good),
                      embed=fake_embed)
     check("the assistant searches hybrid when it has embeddings",
           r["answer"] and "meaning" in " ".join(r["trace"]))
@@ -148,7 +147,7 @@ def main():
 
     def no_embed(*a):
         raise local_llm.Unavailable("no embedding model")
-    r = ra.ask_rules("Can a buyer split?", idx, ask=script(plan, good),
+    r = ra.ask_rules("Can a buyer split?", idx, ask=script(good),
                      embed=no_embed)
     check("no embedding model: keywords only, said in the trace, still "
           "answers", r["answer"] and "keywords only" in r["trace"][0])
@@ -168,11 +167,11 @@ def main():
         return {"message": {"content": '{"search": "divide procurement"}'}}
     old_chat, old_cache = local_llm._chat, local_llm.CACHE
     local_llm._chat, local_llm.CACHE = fake_chat, os.path.join(tmp, "c.json")
-    got = local_llm.ask_json("s", "loop?", schema=ra.PLAN_SCHEMA)
+    got = local_llm.ask_json("s", "loop?", schema=ra.ANSWER_SCHEMA)
     check("a looping answer is asked once more, with more variety and the "
           "answer's schema", got == {"search": "divide procurement"}
           and len(calls) == 2 and calls[1]["options"]["temperature"] > 0
-          and calls[1]["format"] == ra.PLAN_SCHEMA)
+          and calls[1]["format"] == ra.ANSWER_SCHEMA)
 
     def broken(body):
         raise urllib.error.HTTPError("u", 500, "x", {}, _io.BytesIO(b"boom"))

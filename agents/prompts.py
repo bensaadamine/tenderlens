@@ -169,16 +169,7 @@ Reply with ONE JSON object and nothing else:
 """
 
 
-# Rules assistant, step 1: turn the question into search words
-RULES_PLAN = """You turn an auditor's question about Canadian federal procurement
-into search words for the official texts (regulations, trade agreements,
-Supply Manual). Use the texts' own vocabulary: e.g. "split a purchase" ->
-"divide procurement requirements valuation"; "brand" -> "trademark trade
-name technical specifications"; "sole source" -> "limited tendering without
-soliciting bids". Reply with JSON only: {"search": "<8-15 words>"}"""
-
-
-# Rules assistant, step 3: answer from the passages, with quotes
+# Rules assistant: answer from the passages, with quotes
 RULES_ANSWER = """You help a Canadian government auditor understand federal
 procurement rules. Answer ONLY from the PASSAGES below. Explain what they
 say, in plain words, in 2-5 sentences; never give legal advice; never cite

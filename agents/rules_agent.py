@@ -2,9 +2,9 @@
 THE RULES ASSISTANT - answers an auditor's question about the procurement
 rules, only from the official texts, on a local model (Gemma via Ollama):
 
-    1. PLAN    the model turns the question into search words
-    2. SEARCH  the code searches the law texts (tools/law_index.py)
-    3. ANSWER  the model answers from those passages, with quotes
+    1. SEARCH  the code searches the law texts with the question
+               (tools/law_index.py)
+    2. ANSWER  the model answers from those passages, with quotes
 
 Kept in code: every quote must be, word for word, in a passage shown (one
 retry otherwise); no model -> the passages found are shown instead.
@@ -26,9 +26,6 @@ SHOWN = 6
 PASSAGE_CHARS = 1200
 
 
-# the plan's JSON shape
-PLAN_SCHEMA = {"type": "object", "properties": {"search": {"type": "string"}},
-               "required": ["search"]}
 # the answer's JSON shape
 ANSWER_SCHEMA = {"type": "object", "properties": {
     "answer": {"type": "string"},
@@ -70,22 +67,12 @@ def check_citations(cits, index, shown):
     return ok, notes
 
 
-def merge(*lists, k=SHOWN):
-    """Passages from several searches, best first, each once."""
-    seen, out = set(), []
-    for p in sorted((p for l in lists for p in l), key=lambda p: -p["score"]):
-        if p["id"] not in seen:
-            seen.add(p["id"])
-            out.append(p)
-    return out[:k]
-
-
 def ask_rules(question, index=None, ask=None, model=True, cache_only=False,
               embed=None):
-    """Answer one question: plan, search, answer, check the quotes."""
+    """Answer one question: search, answer, check the quotes."""
     index = index or law_index.load()
-    out = {"answer": "", "citations": [], "not_found": "", "search": "",
-           "passages": [], "steps": 0, "trace": [], "model": "",
+    out = {"answer": "", "citations": [], "not_found": "", "passages": [],
+           "steps": 0, "trace": [], "model": "",
            "stop_reason": "search only (no model)"}
     if not model:
         out["passages"] = index.search(question, SHOWN)
@@ -94,36 +81,24 @@ def ask_rules(question, index=None, ask=None, model=True, cache_only=False,
         from tools import local_llm
         if ask is None:
             ask = lambda system, user: local_llm.ask_json(
-                system, user, cache_only=cache_only,
-                schema=PLAN_SCHEMA if system == prompts.RULES_PLAN else ANSWER_SCHEMA)
+                system, user, cache_only=cache_only, schema=ANSWER_SCHEMA)
             out["model"] = local_llm.model()
         if embed is None:
             embed = lambda *x: local_llm.embed(*x, cache_only=cache_only)
-
-    def find(text):
-        """Search the law texts (hybrid, or keywords without embeddings)."""
-        try:
-            index.attach_vectors(embed)
-            qvec = embed([text], "query", None)[0]
-        except Exception as e:
-            out["trace"].append(f"search: keywords only ({str(e)[:120]})")
-            qvec = None
-        return index.search(text, SHOWN, qvec=qvec)
-
-    first = find(question)
-    out["passages"] = first
     try:
-        plan = ask(prompts.RULES_PLAN, f"QUESTION: {question}")
-        words = str(plan.get("search", ""))[:200]
-        out.update(search=words, steps=1)
-        out["trace"].append(f"plan: search words \u201c{words}\u201d")
-        shown = merge(first, find(words) if words else [])
-        out["passages"] = shown
-        out["trace"].append("search: " + ", ".join(
-            f"{p['id']} ({p.get('how', 'keywords')})" for p in shown))
-        user = (f"QUESTION: {question}\n\nPASSAGES:\n\n"
-                + "\n\n".join(show(p) for p in shown))
-        ids = {p["id"] for p in shown}
+        index.attach_vectors(embed)
+        qvec = embed([question], "query", None)[0]
+    except Exception as e:
+        out["trace"].append(f"search: keywords only ({str(e)[:120]})")
+        qvec = None
+    shown = index.search(question, SHOWN, qvec=qvec)
+    out["passages"] = shown
+    out["trace"].append("search: " + ", ".join(
+        f"{p['id']} ({p.get('how', 'keywords')})" for p in shown))
+    user = (f"QUESTION: {question}\n\nPASSAGES:\n\n"
+            + "\n\n".join(show(p) for p in shown))
+    ids = {p["id"] for p in shown}
+    try:
         for attempt in (1, 2):
             reply = ask(prompts.RULES_ANSWER, user)
             out["steps"] += 1
