@@ -3,7 +3,8 @@ TENDER DOCUMENTS - download the attachments of every tender in the families
 named.
 
 Read: goods (*GD) with a UNSPSC code and an attachment on
-canadabuys.canada.ca (attachments elsewhere are behind a login). The server
+canadabuys.canada.ca (attachments elsewhere are behind a login), except
+advance contract award notices (no audit case reads them). The server
 calls every file application/octet-stream, so each one is identified by its
 first bytes and renamed to match; an HTML login page is dropped. A URL
 already in the manifest with its file on disk is never downloaded again, so
@@ -27,6 +28,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
+from agents import m1_screener
 from tools import paths
 
 csv.field_size_limit(10_000_000)
@@ -211,6 +213,8 @@ def scan(families):
               newline="") as f:
         for row in csv.DictReader(f):
             if not categories(row.get(C["category"])) & GOODS:
+                continue
+            if m1_screener.is_acan(row):
                 continue
             att = row.get(C["att"]) or ""
             if GOOD_HOST not in att:
