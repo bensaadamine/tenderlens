@@ -313,11 +313,11 @@ def families():
                   "<span class='pill bad'>Stopped</span>")
         recent.append(f"<tr><td><a href='/jobs/{j}'>{e(what)}</a></td><td>"
                       f"{e(mode)}</td><td>{e(at)}</td><td>{status}</td></tr>")
-    body = (f"<section class=fams>"
+    body = ("<section class=fams>"
             + tbl(["Family", "To review", "Confirmed", "Cleared",
                    "Award not found", "Last run", ""], rows,
                   right=(1, 2, 3, 4, 6)) + "</section>"
-            + (f"<section><h2>Recent commands</h2>"
+            + ("<section><h2>Recent commands</h2>"
                + tbl(["Command", "Mode", "Started", "Result"], recent)
                + "</section>" if recent else ""))
     n_trash = len(data.trashed())
@@ -604,7 +604,7 @@ def case_main(c, ref, docs):
                     for h, lines in sec.items() if h not in SHOWN_ELSEWHERE)
     return (
         f"<section><h2>Why it is listed</h2>{evidence(c, ref, docs)}</section>"
-        + (f"<section><h2>Brand names checked</h2>"
+        + ("<section><h2>Brand names checked</h2>"
            + tbl(["Name", "Result", "Settled by"], name_rows) + "</section>"
            if names else "")
         + (f"<section><div class=lists>{other}</div></section>" if other
@@ -764,7 +764,7 @@ def split_row(r):
                          f"class=muted>{e(parts[3])}</td></tr>")
     facts = [l for l in (r.get("group_text") or "").splitlines()
              if l.startswith("Computed:")]
-    table = (f"<div class=split-tbl>" + tbl(["Awarded", "Amount", "Title",
+    table = ("<div class=split-tbl>" + tbl(["Awarded", "Amount", "Title",
                                              "Contract"], cells, right=(1,))
              + (f"<p class='small muted'>{e(facts[0][10:])}</p>"
                 if facts else "") + "</div>")

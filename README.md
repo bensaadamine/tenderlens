@@ -10,7 +10,7 @@ Our six families of goods publish about 1,000 notices a year, about 5 readable t
 
 ## How it works
 
-A **hybrid multi-agent system**: **rules where exactness matters** (what a notice declares, whether a quote is really in a document, scoring, routing), **agents where judgement is needed**, and every choice between the two measured. An agent is a model that chooses its own tools, step by step; the code checks what it may conclude.
+A **hybrid multi-agent system**: **rules where exactness matters** (what a notice declares, whether a quote is really in a document, routing), **agents where judgement is needed**, and every choice between the two measured. An agent is a model that chooses its own tools, step by step; the code checks what it may conclude.
 
 ![How a purchase is checked](docs/architecture.png)
 
@@ -44,7 +44,7 @@ tools/                 documents.py (text and sections), brands.py (brand rules)
                        wikidata.py, names.py (how names are compared), llm.py (Groq), local_llm.py (Ollama:
                        answers, embeddings), laws.py (the rules of law), law_index.py (search over the law
                        texts), paths.py (where every file is)
-prepare/               data preparation: profile → docs → text (with OCR); laws (the official law texts)
+prepare/               data preparation: notices → docs → text (with OCR); laws (the official law texts)
 interface/             the auditor's page (app.py, data.py, jobs.py, static/)
 deliverables/crispdm/  the report's data-understanding work: eda.py (figures), spec_inspection.py (the first
                        study: do the documents carry specifications? not part of the system)
