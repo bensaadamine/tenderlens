@@ -11,7 +11,7 @@ From the command line, one tender with every agent's reasoning:
 
 The chain:
 
-    M1 screen(notice)  ->  route + signals         (notice only, free)
+    M1 screen(notice)  ->  signals                 (notice only, free)
     M2 audit(spec)     ->  brands, no equivalent   (documents)
     M3 investigate     ->  award, buyer->supplier  (award notices)
     M4 build_case      ->  alert / watch / close   (fuses, verifies, routes)

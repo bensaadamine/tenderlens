@@ -1,44 +1,49 @@
 # M1 — Screener
 
-**Code:** `agents/m1_screener.py` 
+**Code:** `agents/m1_screener.py`
 
 ## Role
-Reads only the **tender notice** (one row of the CanadaBuys feed) — never a document — and lists what it says about the bidding window and the trade agreements. It is cheap and runs on every tender.
+Reads only the **tender notice** (one row of the CanadaBuys feed), never a document, and lists what it says about the bidding window and the trade agreements. Rules, not an agent: the notice says exactly what it says. It runs on every tender that passes the gate.
 
 ## Goal
-List, in seconds and with the notice field as evidence, what the notice says: these signals are **shown** on a case, they never put it in the queue. M1 is rules, not an agent: the notice says exactly what it says.
+List the notice's facts, each with the notice field as evidence. They are **shown** on a case and never route it (M4 routes on brands found in the documents). M1 gives no verdict (decision 28).
 
 ## Input
-- `data/tenders.csv` — the notice feed (one row per tender).
-- `data/text/` — only to know whether documents exist for the tender.
+- `data/tenders.csv`: the notice feed (one row per tender).
+- `data/text/`: only to count the tender's documents.
 
 ## What it looks for
 
-| Signal | Meaning | Kind |
+| Signal | When | Kind |
 |---|---|---|
-| Short bidding window | days to respond, compared with **tenders run the same way** (not an absolute number). In **selective tendering** (only pre-qualified suppliers bid) it is shown but does not count | from the notice dates |
-| No trade agreement | the rule against naming brands does not apply. Shown, never puts a case in the queue | context |
+| Short bidding window | the days from publication to closing are well below the usual window of **tenders run the same way** (same procurement method; median over the whole feed, at least 20 notices) | weak: shown on the case |
+| Short window in selective tendering | the same, but only pre-qualified suppliers bid, so a short window is normal | info |
+| Window not comparable | fewer than 20 notices use this method | info |
+| No trade agreement | the trade-agreements field says "None": the rule against naming brands does not apply | weak: shown on the case |
 
-An Advance Contract Award Notice (ACAN) is **not an audit case** (since 2026-11-24): `is_acan` lets the gate set it aside before anything is read. The ACAN and limited-tendering signals were removed on 2026-12-02 (user decision): in the 803 audited cases of the knowledge base neither appears, since the gate removes advance notices first.
+Info signals are not on the case: they appear only in the case's timeline (M1 line).
+
+## Helpers for the gate
+The gate (`pipeline/one_tender.py`, decision 33) decides before anything is read whether a tender is processed. M1 gives it two helpers:
+- `is_acan`: an advance contract award notice (method or notice type) is not an audit case.
+- `has_documents`: a tender without documents is not read.
 
 ## Tools
-None external. Statistics on bidding windows are computed once over the whole feed (`method_windows`).
+None external. The usual window per method (`method_windows`) is computed once over the whole feed.
 
 ## Output
 `screen(reference)` returns a dict:
-- `signals` — each with `signal`, `weight` (weak, or info: shown only in the trace), `why`, `evidence` (the notice field)
-- `documents`, `title`, `entity`, `method`, `published`, `window_days`
+- `signals`: each with `signal`, `weight` (weak or info), `why`, `evidence` (the notice field)
+- `reference`, `title`, `entity`, `method`, `notice_type`, `status`, `published`, `window_days`, `documents`
 
-M1 gives no verdict of its own: every awarded tender with documents is read anyway (decision 28). Its old route (deep / watch / close), which nothing used, was removed on 2026-11-26.
+On the case page, each signal links to its rule of law (`tools/laws.py`): the bidding window to CFTA art. 511; "no trade agreement" to CFTA art. 504(3).
 
-Each signal links, on the case page, to its rule of law: the bidding window to art. 511; "no trade agreement" to art. 504 (`tools/laws.py`).
-
-## Run it alone
+## Run it
+M1 has no command of its own. To see it on one tender, with M2–M4:
 ```bash
-python tenderlens.py tender cb-425-92729935
+python tenderlens.py tender cb-794-30035090
 ```
 
 ## Rules it must keep
-- Never judges a tender rigged — only lists the notice's facts with their source.
+- Never judges a tender rigged: it only lists the notice's facts with their source.
 - A bidding window is always compared with its own procurement method.
-

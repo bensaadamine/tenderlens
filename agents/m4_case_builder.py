@@ -96,7 +96,7 @@ def build_case(m1, m2, m3, followups=None):
         "m2": {"names": (m2 or {}).get("names", []),
                "agent": ((m2 or {}).get("level1") or {}).get("agent")},
         "award": award or None,
-        "trace": {"M1": f"route={(m1 or {}).get('route')}",
+        "trace": {"M1": [x["why"] for x in (m1 or {}).get("signals", [])],
                   "M2": (m2 or {}).get("trace", []),
                   "M3": (m3 or {}).get("trace", [])},
     }
