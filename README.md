@@ -84,7 +84,7 @@ No `pandas` needed: the pipeline is the standard library plus those packages.
 
 ## Running
 
-**The demo** — seven chosen tenders (real lock-ins, false alarms, an ordinary tender), each run two ways side by side: rules only; every agent.
+**The demo** — seven hand-picked real tenders, each showing one situation (real lock-ins, two only the agent confirms, a list of makes, a false alarm the agent clears, an ordinary tender), all passing the gate, each run two ways side by side: rules only; every agent.
 
 ```bash
 python tenderlens.py demo               # Windows, online: the first run fills the caches

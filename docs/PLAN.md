@@ -35,8 +35,7 @@ The teacher found the code too long and too hard to explain. Done:
 1. The first weekly `update` after these changes: Gemma reads the "Award not found" list once (about an hour, then cached) and Docling downloads its models once.
 2. `python tenderlens.py eval splits --agent --redo` — agent 3 with the specific-quote rule (the stored verdicts predate it).
 3. To decide: "Award not found" tenders whose award number is the tender's number plus an amendment ending (4 safe matches).
-4. The demo's two advance-notice tenders read "Not an audit case" and then "worth an auditor's review" (demo only).
-5. A feature to replace level 2 (to discuss).
+4. A feature to replace level 2 (to discuss).
 
 Report and slides: another team member.
 

@@ -72,6 +72,6 @@ python tenderlens.py tender cb-425-92729935 --agent
 - A new detection rule gets a switch restoring the old behaviour until it is measured; settled switches are removed, their history is in git.
 
 ## Open work
-- The local model sometimes reads the buyer's own equipment as "f" (Johnson Controls in the demo): the agent corrects it; without the agent it raises an alert.
+- The local model sometimes reads the buyer's own equipment as "f" (Johnson Controls, cb-952; in the demo, "Supply Arrangement" read as a brand, cb-452): the agent corrects it; without the agent it raises an alert.
 - Only 9 real lock-ins in the labelled sets: the local model's safety rests on few cases.
 - Cost (local model, no quota): about 2–4 calls per tender with candidates to letter them, plus one call per 8 lines speaking of an equivalent (68 calls for the 96 labelled tenders that need them); tenders with the Equivalent Products clause need none.

@@ -1,18 +1,18 @@
-TenderLens demo - 20261203-164121
+TenderLens demo - 20261204-095209
 
-tender             why it is here                                                                 rules         agents        
-cb-484-58375289    real lock-in: SUSS Microtec required, no equivalent                            close         close         
-cb-403-14199409    real lock-in: 'a Formlabs Form 4L' 3D printer                                  watch         watch         
-cb-251-8268519     real lock-in the rules miss: a Gamry Interface 5000E required                  close         watch         
-cb-708-9918231     advance award notice naming the Zurich Instruments amplifier its winner makes  close         close         
-cb-152-1757339     false alarm: Hitachi and JEOL are a list of makes                              close         close         
-cb-952-81230837    Johnson Controls is the buyer's own system; an ABB drive model is required     alert         watch         
-cb-147-94499423    ordinary tender: a shuttle bus, nothing to find                                close         close         
+tender             why it is here                                                             rules         agents        
+cb-927-97529616    real lock-in: 'Gamry Reference 3000 ... and 30A Booster', no equivalent    watch         watch         
+cb-461-49881165    the live system's one finding: an Axis camera only the agent confirms      close         watch         
+cb-251-8268519     real lock-in the rules miss: a Gamry Interface 5000E required              close         watch         
+cb-885-45819967    lock-in in words: 'an approved distributor of Applied Test Systems'        close         watch         
+cb-152-1757339     false alarm: Hitachi and JEOL are a list of makes                          close         close         
+cb-452-79263872    false alarm the agent clears: Gemma reads 'Supply Arrangement' as a brand  watch         close         
+cb-147-94499423    ordinary tender: a shuttle bus, nothing to find                            close         close         
 
-model tokens paid                                                                                 0             0             
+model tokens paid                                                                             0             0             
 
 (route; tokens are 0 when every answer came from the cache)
 
 agent answers by model:
   rules    none
-  agents   groq/openai/gpt-oss-120b 31
+  agents   groq/openai/gpt-oss-120b 22
