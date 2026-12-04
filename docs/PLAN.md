@@ -1,4 +1,4 @@
-# TenderLens — plan (updated 2026-11-30, after the validation)
+# TenderLens — plan (updated 2026-12-04)
 
 ## What we present
 An assistant for a federal auditor: it clears most purchases with quoted evidence and builds a case file for the few worth a look, each reason tied to its rule of law. Four agents, one presenter each:
@@ -8,7 +8,7 @@ An assistant for a federal auditor: it clears most purchases with quoted evidenc
 | 1. Spec auditor (M2) | a brand required without "or equivalent"? | held-out 37 of 37 (rules, then local Gemma, then the agent) |
 | 2. Supplier identity (M3) | are these spellings one company? | stored decisions, auditor can overrule |
 | 3. Split-purchase agent | one need cut into contracts under $25,000? | rules alone 10 of 15 against blind labels; agent to measure |
-| 4. Coordinator (M4) | alert / watch / close, after the winner's spellings are checked | routing rules from measured errors; a model choosing the checks was worse (2 false alarms vs 0) |
+| 4. Coordinator (M4) | alert / watch / close, by three rules on the brands found | routing rules from measured errors; a model choosing the checks was worse (2 false alarms vs 0) |
 
 Around them: M1 (rules, the notice) and the rules assistant (local Gemma, the law texts).
 
@@ -23,11 +23,20 @@ The teacher found the code too long and too hard to explain. Done:
 - **Clearer folders:** `data/` (downloaded and extracted), `knowledge/` (what the system keeps), `results/` (what we show); every path in `tools/paths.py`.
 - System code (agents, tools, pipeline, prepare): 10,584 → about 7,290 lines. Same results: demo routes (agents unchanged), held-out 37/37, law search 13/15, split rules 10/15.
 
+## Ideas phase (2026-12-02 to 12-04): measure first, keep only what is at least as good
+- **M4:** the spellings check removed (it never ran with the M3 agent on: 0 of 928 cases); points replaced by three rules (same routes on 906 cases).
+- **One `--agent` switch** instead of four flags.
+- **M1:** the advance-notice and limited-tendering signals removed (0 of 803 cases: the gate removes advance notices first).
+- **Rules assistant:** the planning step removed (hit@6 13/15 with or without it, about 6 s a question).
+- **M2, what an "equivalent" covers** (decision 70): Gemma reads each line speaking of an equivalent and says what it covers; code clears the names there, refusing negations, definitions and standards. Four rounds measured; kept at the same scores as the old rule (held-out 34/37, with the agent 37/37, sample 159/164, demo unchanged), no lock-in cleared.
+- System code: 7,240 lines.
+
 ## Left
-1. **Once, on Windows:** `python tenderlens.py prepare text --upgrade` — OCR on the 292 documents with scanned pages and full reading of the 355 Excel files (about an hour). Then `python tenderlens.py demo` and `python tenderlens.py eval m2 --agent --split holdout` online: 1 demo tender and 4 held-out tenders have new text, so their agent answers must be asked again.
-2. The first weekly `update` after these changes: Gemma reads the "Award not found" list once (about an hour, then cached) and Docling downloads its models once.
-3. A feature to replace level 2 (to discuss).
-4. `python tenderlens.py eval splits --agent --redo` — agent 3 with the specific-quote rule.
+1. The first weekly `update` after these changes: Gemma reads the "Award not found" list once (about an hour, then cached) and Docling downloads its models once.
+2. `python tenderlens.py eval splits --agent --redo` — agent 3 with the specific-quote rule (the stored verdicts predate it).
+3. To decide: "Award not found" tenders whose award number is the tender's number plus an amendment ending (4 safe matches).
+4. The demo's two advance-notice tenders read "Not an audit case" and then "worth an auditor's review" (demo only).
+5. A feature to replace level 2 (to discuss).
 
 Report and slides: another team member.
 

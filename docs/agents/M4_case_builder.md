@@ -18,14 +18,11 @@ Check (`m4_checks.py`, award file, no model): when M2 found a brand, M4 searches
 
 It gives the human auditor more context to decide. A winner that often sells the required brand can mean the specification was written for that supplier, or simply that it is a normal dealer of what the buyer needs: only the auditor can tell. So it is **shown, never counted**: it adds no claim and never changes the route, which `build_case` alone decides.
 
-
-
 ## How it decides
-Three rules on the brands found in the documents (2026-12-02, user decision; before, points per kind of claim against thresholds - the same route on all 906 stored cases and the 14 demo cases, and the same case text):
+Three rules on the brands found in the documents:
 - **Alert:** two brands required without an equivalent, or a brand that is the winner's.
 - **Watch:** one brand.
-- **Close:** everything else. The notice dates (short window) and context (no trade agreement, supplier history) are shown on the case, never route it. One difference with the points: limited tendering plus a short window, with no brand, was a watch and is now a close (no such case in the data).
-- **Not an audit case:** an advance contract award notice closes (user decision 2026-11-24).
+- **Close:** everything else. The notice dates (short window) and context (no trade agreement, supplier history) are shown on the case, never route it.
 - A claim counts only if its source is **attached** (an origin and the words) **and checked** — the words found in the document by M2 (or by the M2 agent's quote test), or copied by code from the notice field (M1) or the award records (M3). Otherwise it is shown as unverified (`unverified_because`). Each claim carries `source_attached` and `verified`.
 - Brand = winner is checked against every supplier the award notices name for the tender, not only the newest.
 - **The queue's order:** alert, watch, close; then more brands first; then newest first.
@@ -36,7 +33,9 @@ Three rules on the brands found in the documents (2026-12-02, user decision; bef
 - `claims` — each with a plain sentence (`plain`), its nature (*Found in the documents / From the notice dates / Context / Award history*), source, verified or not; the auditor's page links each claim's kind to its rule of law (`tools/laws.py`)
 - `narrative` — the case page text: why it is listed, what could not be checked, the supplier's history
 - `followups` — what M4 checked again; `m4_checks` — mode, number of checks, note
-- `award`, `trace` (with `M4` when the checks ran)
+- `award`, `trace` (M1's signals, M2's and M3's steps, M4's check)
+
+An advance contract award notice is not an audit case: the gate sets it aside before M4 (`pipeline/one_tender.py`).
 
 The pipeline (`pipeline/one_tender.py`, `pipeline/stream.py`) writes every case to the family's knowledge base (`knowledge/kb/<family>/cases.jsonl`); the auditor's page shows them.
 
