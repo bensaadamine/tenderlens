@@ -24,9 +24,12 @@ List the notice's facts, each with the notice field as evidence. They are **show
 Info signals are not on the case: they appear only in the case's timeline (M1 line).
 
 ## Helpers for the gate
-The gate (`pipeline/one_tender.py`, decision 33) decides before anything is read whether a tender is processed. M1 gives it two helpers:
+The gate (`pipeline/one_tender.py`, decision 33) decides before anything is read whether a tender is processed. M1 gives it three helpers:
 - `is_acan`: an advance contract award notice (method or notice type) is not an audit case.
+- `no_contract_reason`: a cancelled tender, a request for information or for a supply arrangement cannot lead to a contract; an open tender not yet.
 - `has_documents`: a tender without documents is not read.
+
+The download (`prepare/fetch_docs.py`) uses the first two, so it never fetches documents the gate would not read (open tenders are fetched: they may be awarded later).
 
 ## Tools
 None external. The usual window per method (`method_windows`) is computed once over the whole feed.

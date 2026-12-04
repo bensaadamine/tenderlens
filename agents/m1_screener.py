@@ -2,7 +2,9 @@
 M1 - NOTICE RULES. What the notice itself says about one tender: a
 bidding window short for its own method, no trade agreement. Signals are
 shown on the case, never route it (M4). An advance award notice is not an
-audit case: the gate (pipeline/one_tender.py) sets it aside with is_acan.
+audit case: the gate (pipeline/one_tender.py) sets it aside with is_acan,
+as it does a tender that cannot lead to a contract (no_contract_reason);
+the download (prepare/fetch_docs.py) skips both.
 """
 import collections
 import csv
@@ -55,6 +57,28 @@ def is_acan(row):
     row = row or {}
     return bool(RE_ACAN.search((row.get(C_METHOD) or "").strip())
                 or RE_ACAN.search((row.get(C_NOTICE) or "").strip()))
+
+
+# Notice types that never lead to a contract (a market survey, or a list of
+# qualified suppliers for later purchases): no competition to audit.
+NO_CONTRACT_TYPES = {"request for information", "request for supply arrangement"}
+
+# The reason given for an open tender: it may still lead to a contract.
+STILL_OPEN = "the tender is still open"
+
+
+def no_contract_reason(row):
+    """Why this tender cannot have a contract (yet), or None."""
+    row = row or {}
+    status = (row.get(C_STATUS) or "").strip().lower()
+    ntype = (row.get(C_NOTICE) or "").strip().lower()
+    if status == "cancelled":
+        return "the tender was cancelled"
+    if status == "open":
+        return STILL_OPEN
+    if ntype in NO_CONTRACT_TYPES:
+        return f"it is a {ntype}, which does not lead to a contract"
+    return None
 
 
 # how far under its method's usual window a deadline must be to be short

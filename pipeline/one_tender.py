@@ -50,30 +50,10 @@ def load_shared(verbose=True):
     return notices, wstats, graph
 
 
-# Notice types that never lead to a contract (a market survey, or a list of
-# qualified suppliers for later purchases): no competition to audit, so the
-# gate skips them.
-NO_CONTRACT_TYPES = {"request for information", "request for supply arrangement"}
-
-
 # Why an advance contract award notice is not an audit case: its supplier
 # was named in advance, others could object, and none did.
 ACAN_REASON = ("advance contract award notice: the supplier was announced in "
                "advance and other suppliers could object")
-
-
-def no_contract_reason(row):
-    """Why this tender cannot have a contract, or None."""
-    row = row or {}
-    status = (row.get(m1_screener.C_STATUS) or "").strip().lower()
-    ntype = (row.get(m1_screener.C_NOTICE) or "").strip().lower()
-    if status == "cancelled":
-        return "the tender was cancelled"
-    if status == "open":
-        return "the tender is still open"
-    if ntype in NO_CONTRACT_TYPES:
-        return f"it is a {ntype}, which does not lead to a contract"
-    return None
 
 
 # What the gate decides, in words (not an audit case: cancelled, a request
@@ -90,8 +70,8 @@ GATE = {
 def gate(ref, row, graph):
     """Read this tender or only record it? (decision, reason), from the
     notice, the extracted files and the award file - no text is read."""
-    why = no_contract_reason(row)
-    if why == "the tender is still open":
+    why = m1_screener.no_contract_reason(row)
+    if why == m1_screener.STILL_OPEN:
         return "still_open", why
     if why:
         return "not_audit", why
@@ -119,7 +99,7 @@ def run_one(ref, shared, s=None):
     s = s or Settings()
     notices, wstats, graph = shared
     m1 = m1_screener.screen(ref, notices, wstats)
-    why_none = no_contract_reason(notices.get(ref))
+    why_none = m1_screener.no_contract_reason(notices.get(ref))
     if m1.get("documents"):
         m2 = m2_spec_auditor.audit(ref, online=s.online, agent=s.agent,
                                    title=m1.get("title", ""),

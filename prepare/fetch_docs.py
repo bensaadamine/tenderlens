@@ -4,7 +4,9 @@ named.
 
 Read: goods (*GD) with a UNSPSC code and an attachment on
 canadabuys.canada.ca (attachments elsewhere are behind a login), except
-advance contract award notices (no audit case reads them). The server
+those the gate never reads: advance contract award notices, and tenders
+that cannot lead to a contract (cancelled, requests for information or
+supply arrangement). Open tenders are read: they may be awarded later. The server
 calls every file application/octet-stream, so each one is identified by its
 first bytes and renamed to match; an HTML login page is dropped. A URL
 already in the manifest with its file on disk is never downloaded again, so
@@ -83,19 +85,7 @@ MAGIC = (
     (b"PK\x03\x04", "zip"),
     (b"\xd0\xcf\x11\xe0", "ole"),
     (b"{\\rtf", "rtf"),
-    (b"\x89PNG", "png"),
-    (b"\xff\xd8\xff", "jpg"),
 )
-
-# A tender's attachments are numbered specification first (lower = first).
-ATT_PRIORITY = (
-    (0, r"annex|appendi|spec|sow|statement[_-]?of[_-]?work|technical|"
-        r"requirement|exigence|devis|attach"),
-    (1, r"rfp|rfq|itq|ital|rfsa|acan|solicit|tender|invitation"),
-    (3, r"amend|modif|addend|revis"),
-    (4, r"form|certif|checklist|pricing|price|questionnaire"),
-)
-
 
 def categories(raw):
     """'*GD\\n*SRV' -> {'GD', 'SRV'}"""
@@ -177,8 +167,7 @@ def zip_flavour(path):
 def retype(path, kind):
     """Rename so the extension matches the magic bytes. Returns the new path."""
     want = {"pdf": ".pdf", "docx": ".docx", "xlsx": ".xlsx", "pptx": ".pptx",
-            "zip": ".zip", "ole": ".doc", "rtf": ".rtf", "png": ".png",
-            "jpg": ".jpg"}.get(kind)
+            "zip": ".zip", "ole": ".doc", "rtf": ".rtf"}.get(kind)
     if not want:
         return path
     root, ext = os.path.splitext(path)
@@ -195,15 +184,6 @@ def retype(path, kind):
         return path
 
 
-def att_rank(url):
-    """An attachment's place in the download order (ATT_PRIORITY)."""
-    low = url.rsplit("/", 1)[-1].lower()
-    for rank, pat in ATT_PRIORITY:
-        if re.search(pat, low):
-            return rank
-    return 2
-
-
 def scan(families):
     """The usable tenders of these families, from the notice file:
     {family: [tender]}, each with its attachment URLs."""
@@ -214,10 +194,9 @@ def scan(families):
         for row in csv.DictReader(f):
             if not categories(row.get(C["category"])) & GOODS:
                 continue
-            if m1_screener.is_acan(row):
-                continue
-            att = row.get(C["att"]) or ""
-            if GOOD_HOST not in att:
+            why = m1_screener.no_contract_reason(row)
+            if m1_screener.is_acan(row) or (
+                    why and why != m1_screener.STILL_OPEN):
                 continue
             u = first_unspsc(row.get(C["unspsc"]))
             if not u or u[:4] not in families:
@@ -226,7 +205,7 @@ def scan(families):
             labels.setdefault(g, re.sub(
                 r"\s+", " ", (row.get(C["unspsc_desc"]) or "")
                 .replace("*", " ")).strip()[:48])
-            urls = attachment_urls(att)
+            urls = attachment_urls(row.get(C["att"]))
             if not urls:
                 continue
             cand[g].append({
@@ -253,8 +232,8 @@ def plan(families):
         for meta in tenders:
             urls = [u for u in meta["urls"]
                     if os.path.splitext(u.split("?")[0])[1].lower() in EXTS]
-            urls = sorted(urls or meta["urls"][:1], key=att_rank)
-            jobs += [(meta, u, i) for i, u in enumerate(urls, 1)]
+            jobs += [(meta, u, i)
+                     for i, u in enumerate(urls or meta["urls"][:1], 1)]
         print(f"  {g}: {len(tenders):4d} tenders, {len(jobs) - n:5d} "
               f"attachments")
     return jobs
