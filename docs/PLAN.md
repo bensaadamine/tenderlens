@@ -7,7 +7,7 @@ An assistant for a federal auditor: it clears most purchases with quoted evidenc
 |---|---|---|
 | 1. Spec auditor (M2) | a brand required without "or equivalent"? | held-out 37 of 37 (rules, then local Gemma, then the agent) |
 | 2. Supplier identity (M3) | are these spellings one company? | stored decisions, auditor can overrule |
-| 3. Split-purchase agent | one need cut into contracts under $25,000? | rules alone 10 of 15 against blind labels; agent to measure |
+| 3. Split-purchase agent | one need cut into contracts under $25,000? | against blind labels: rules 10 of 15, agent 11 of 15 (2 Dec), neither misses a split |
 | 4. Coordinator (M4) | alert / watch / close, by three rules on the brands found | routing rules from measured errors; a model choosing the checks was worse (2 false alarms vs 0) |
 
 Around them: M1 (rules, the notice) and the rules assistant (local Gemma, the law texts).
@@ -33,9 +33,8 @@ The teacher found the code too long and too hard to explain. Done:
 
 ## Left
 1. The first weekly `update` after these changes: Gemma reads the "Award not found" list once (about an hour, then cached) and Docling downloads its models once.
-2. `python tenderlens.py eval splits --agent --redo` — agent 3 with the specific-quote rule (the stored verdicts predate it).
-3. To decide: "Award not found" tenders whose award number is the tender's number plus an amendment ending (4 safe matches).
-4. A feature to replace level 2 (to discuss).
+2. To decide: "Award not found" tenders whose award number is the tender's number plus an amendment ending (4 safe matches).
+3. A feature to replace level 2 (to discuss).
 
 Report and slides: another team member.
 

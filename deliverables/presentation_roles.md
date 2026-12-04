@@ -13,12 +13,13 @@ For each part: what to present, the numbers to know, the files to read, and the 
 ### What to present
 1. **The data (CanadaBuys, open data):**
    - **Notices:** one row per tender, 67 columns.
-   - **Tender documents:** PDFs, turned into text.
+   - **Tender documents:** PDFs (and some Word and Excel files), turned into text.
    - **Award file:** who won each contract.
 2. **Our 6 families:** motor vehicles (2510), laboratory equipment (4110), furniture (5610), measuring instruments (4111), valves (4014), lifting equipment (2410).
 3. **The gate:** which tenders are read.
    - **Read:** only **awarded** tenders **with documents**.
-   - **Recorded, not read:** cancelled, still open, no documents, and **advance contract award notices**.
+   - **Recorded, not read:** cancelled, still open, no documents, requests for information or for a supply arrangement (no contract can follow), and **advance contract award notices**.
+   - **The download already skips what the gate never reads** (advance notices, cancelled, requests for information or supply arrangement): on our families, 108 tenders and 364 files fewer. Still-open tenders are downloaded: they may be awarded later.
    - **"Award not found" list:** a closed tender with documents but no matching award waits there, for a check by hand.
 4. **M3, who won and is it a pattern?**
    - **Depth 1:** find the award; count this buyer's awards in the category and the winner's share.
@@ -121,12 +122,13 @@ For each part: what to present, the numbers to know, the files to read, and the 
 1. **Reads only the notice** (one row of the feed), never a document. It's rules, not an agent: the notice says exactly what it says.
 2. **The columns it uses:** 10 of the 67.
    - **4 make signals:** publication date, closing date, procurement method, trade agreements.
-   - **2 feed the gate:** method + notice type, to spot advance award notices.
-   - **4 are only displayed:** reference, title, buyer, status.
+   - **3 feed the gate:** method + notice type spot advance award notices; status + notice type spot tenders that cannot lead to a contract (cancelled, still open, request for information or supply arrangement).
+   - **3 are only displayed:** reference, title, buyer.
 3. **Its signals:**
    - **Short bidding window:** the window is compared with **tenders run the same way** (same procurement method), not with a fixed number of days. In **selective tendering** (only pre-qualified suppliers bid), a short window is normal, so it doesn't count.
    - **No trade agreement:** the rule against naming brands doesn't apply.
 4. **They are shown on the case and never route it.**
+5. **M1 also lends the gate three helpers:** `is_acan` (advance award notice), `no_contract_reason` (cancelled, open, request for information or supply arrangement) and `has_documents`. The download uses the first two.
 
 ### What to present: M4, the coordinator
 1. **No model of its own.** It gathers what M1, M2 and M3 found, checks every quote, decides **alert / watch / close**, and writes the case.

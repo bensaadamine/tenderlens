@@ -45,8 +45,8 @@ It runs at the end of every update (`python tenderlens.py update`, the page's **
 - Rules alone: **10 of 15 as labelled, 3 false splits, 0 missed.**
 - **Agent, first run (2026-11-25):** 9 of the 12 it decided as labelled, 2 false splits, 0 missed; the rules on the same 12: also 9 of 12 (1 false split). The agent cleared the rules' false split (MBH: different items on the same day). 3 groups had no verdict: each time the agent said split, the quote check refused it ("furniture", "LDV Teknion" are not phrases shared by two titles) — 2 of those 3 are labelled separate, so the check stopped 2 false splits.
 - **What the run taught, fixed as general rules:** the 2 false splits passed with generic quotes ("Office Seating" is in 29% of that buyer and supplier's other contracts; the real splits quote a reference code found in none) → a quote must be specific to the group; a split never backed by a quote → unclear, not "no verdict"; a reply wrapped in a made-up "json" tool is unwrapped (shared loop). The 1-in-10 threshold was set on these 15 groups, with no held-out set: say so when presenting.
-- **The stored verdicts predate the specific-quote rule:** until the next run, `eval splits` shows them (agent 11 of 15 as labelled, 4 false splits); they are not a new measurement.
-- Next run: `python tenderlens.py eval splits --agent --redo` (asks again on every group).
+- **Agent with the specific-quote rule (2026-12-02, every group asked again):** 11 of 15 as labelled, 4 false splits, 0 missed; 2 of its false splits are groups labelled unclear. One group ends unclear because no specific quote was found.
+- To ask again: `python tenderlens.py eval splits --agent --redo`.
 
 ## Run it
 ```bash

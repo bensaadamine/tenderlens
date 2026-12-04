@@ -1,34 +1,23 @@
-"""UPDATE - download the latest data and run the new tenders, in one command.
+"""UPDATE - the weekly run: fresh data, then the new tenders, in one command.
 
-    python tenderlens.py update                   # every category with a knowledge base
+    python tenderlens.py update                  # every family with a knowledge base
     python tenderlens.py update --groups 2510
-    python tenderlens.py update --groups 4014 --no-download   # start a new category
-    python tenderlens.py update --rules-only      # steps 4-5 without the agents (0 tokens)
-    python tenderlens.py update --no-splits       # skip step 5
+    python tenderlens.py update --groups 4014 --no-download   # start a new family
+    python tenderlens.py update --rules-only     # no agents (0 tokens)
+    python tenderlens.py update --no-splits      # skip step 5
 
-Steps, in order; the update stops at the first one that fails:
-  1. download the notice and award files again (CanadaBuys republishes each in
-     full every day; skipped when both were already downloaded today). Each
-     goes to a new file first and replaces the old one only if it looks
-     complete, so a broken download changes nothing. The replaced file is
-     kept in data/previous/.
-  2. download the documents of the groups' tenders (files already on disk are
-     skipped, so only new tenders' documents are fetched)
-  3. extract their text (text already extracted is reused)
-  4. run each group: only tenders not yet in its knowledge base are processed,
-     oldest first (pipeline/stream.py). A family read for the first time
-     gets its past tenders with the rules only (0 tokens). New tenders get
-     the agents: M2, M3 and M4's checks (the model's daily quota: a run
-     that spends it stops, the next resumes); --rules-only leaves them out.
-  5. look for split purchases in the fresh award file, every goods category
-     (agents/split_agent.py): the rules find the groups, the agent judges
-     only the groups it has not judged yet (--rules-only: the rules alone).
-     A group the agent cannot judge (no model) keeps the rules' verdict.
+Five steps; the update stops at the first that fails:
+  1. download the notice and award files (once a day; the old file is kept
+     in data/previous/, and replaced only if the new one looks complete)
+  2. download the new tenders' documents (prepare docs)
+  3. extract their text (prepare text)
+  4. run each family (pipeline/stream.py): a new family reads its past
+     tenders with the rules only; a known family reads its new tenders with
+     the agents - if the quota runs out, the next update continues
+  5. look for split purchases in the fresh award file (agents/split_agent.py)
 
-Each step prints "@@ <step> <state> <text>" lines: the auditor's page draws
-them as a track (grey, yellow, green, red). A step that fails stops the
-update; when the model's quota is spent, the page offers to go on with the
-rules only. Needs the network (Windows).
+Each step prints "@@ <step> <state> <text>": the auditor's page draws them as
+a progress track. Needs the network (Windows).
 """
 
 import argparse
@@ -76,6 +65,7 @@ QUOTA_DOWN = "the agents have no model"
 
 
 def mark(step_id, state, text=""):
+    """One step event for the page's track."""
     print(f"@@ {step_id} {state} {text}".rstrip(), flush=True)
 
 
@@ -127,6 +117,7 @@ def family_result(lines):
 
 
 def downloaded_today(*paths):
+    """Were these files all downloaded today?"""
     today = time.strftime("%Y-%m-%d")
     return all(os.path.exists(p) and time.strftime(
         "%Y-%m-%d", time.localtime(os.path.getmtime(p))) == today
