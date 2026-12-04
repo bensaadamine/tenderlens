@@ -93,6 +93,35 @@ Reply in JSON: {"verdicts": [{"id": N, "letter": "...", "why": "..."}]},
 one verdict per candidate."""
 
 
+# M2, the local model: what each line speaking of an equivalent covers
+M2_SCOPE = """You check public tenders for brand lock-in. Canadian trade
+agreements allow a tender to name a brand only if it also accepts an
+equivalent product. Below are lines of one tender that speak of an
+equivalent. For each, say which products an equivalent is ACCEPTED for:
+
+lines    only the items on some of the lines shown: give their numbers in
+         "lines" (a PDF may print an item just above or below its phrase)
+table    every item of the table the line is in (only when marked
+         [in a table])
+tender   every brand named anywhere in the tender: a general statement
+         about brands or products ("brand names are for reference only",
+         "equivalent products will be accepted for all items")
+none     anything else, in particular:
+         - a refusal: "no equivalent", "no substitute", "cannot be met by
+           an equivalent", "only ... will be accepted"
+         - a definition: "... or Equivalent means", "is deemed equivalent"
+         - words or terms used equivalently, equivalent experience,
+           qualifications, dates or amounts
+         - a comparison: "less than or equal to"
+
+The lines that speak of an equivalent are marked with ">": answer for them
+together. "quote": the exact words that accept the equivalent, copied from
+the lines shown. When unsure, answer "none": a name left open is checked
+again, a name wrongly cleared is never checked.
+Reply in JSON: {"phrases": [{"id": N, "scope": "...", "lines": [N, ...],
+"quote": "..."}]}, one per line."""
+
+
 # M3 (the winner's other spellings): its instructions
 M3_SYSTEM = """You check Canadian government award notices. The same supplier
 is often written several ways, and different companies often share an

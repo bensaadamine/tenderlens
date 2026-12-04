@@ -14,17 +14,11 @@ The three results: `m1` (notice signals), `m2` (document findings), `m3` (award 
 ## Tools
 Rules (`m4_case_builder.py`): one check of its own, **is the brand the specification requires the company that won?** (`brand_matches_winner`), against the winner's name and the other spellings M3 accepted as the same company.
 
-Check (`m4_checks.py`, always; award file, no model): before ranking a case **that has a brand finding**, the titles of the winner's other awards (every spelling M3 accepted) that mention each brand are shown. They change nothing: shown, never counted.
+Check (`m4_checks.py`, award file, no model): when M2 found a brand, M4 searches the winner's other awards (under every spelling M3 accepted) for titles that mention that brand, and shows up to 4 on the case. No brand finding → nothing runs.
 
-No brand finding → nothing runs.
+It gives the human auditor more context to decide. A winner that often sells the required brand can mean the specification was written for that supplier, or simply that it is a normal dealer of what the buyer needs: only the auditor can tell. So it is **shown, never counted**: it adds no claim and never changes the route, which `build_case` alone decides.
 
-What stays in code: all routing (`build_case`); M2's and M3's own checks; the case-page text ("Checked again before ranking", written from the check results). The checks add no claim.
 
-**History of the checks.**
-- Until 2026-11-26 a first check sent each brand finding back to the M2 agent for a second read. The system always runs with the M2 agent, which already letters every finding, so that re-read had nothing to do: removed (user decision).
-- It mattered only with M2 on rules alone. Measured there (73 labelled tenders, 2026-11-04; the measurement script was removed with the re-read): rules only 9 flagged, 7 false; every check in a fixed order 2 flagged, 0 false; a model choosing the checks 4 flagged, 2 false (it skipped two re-reads). That is why the order is fixed and not chosen by a model (removed 2026-11-24).
-- Until 2026-12-02 a spellings check asked the M3 agent again for the winner's other spellings. It was skipped whenever the M3 agent had run, and every run with the checks had it: it ran in 0 of 928 stored cases. Measured before removing it: on the 8 cases it would have reached, no spelling it could look at contains the brand, so no route could change. Removed (user decision).
-- M4 does not find lock-ins the rules missed; that is the M2 agent's job (8 of 8 on the held-out set).
 
 ## How it decides
 Three rules on the brands found in the documents (2026-12-02, user decision; before, points per kind of claim against thresholds - the same route on all 906 stored cases and the 14 demo cases, and the same case text):

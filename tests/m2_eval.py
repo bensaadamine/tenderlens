@@ -71,7 +71,8 @@ SAMPLE_SEED = 20261101
 
 # What a rule clearance means in the auditor's grid.
 STATUS_LETTER = {
-    "OK": "e", "OK_EQUIV_PRODUCTS_CLAUSE": "e", "OK_BLANKET_CLAUSE": "e",
+    "OK_EQUIV_PRODUCTS_CLAUSE": "e", "OK_EQUIV_LINES": "e",
+    "OK_EQUIV_TABLE": "e", "OK_EQUIV_SECTION": "e", "OK_EQUIV_TENDER": "e",
 }
 
 

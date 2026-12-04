@@ -44,6 +44,25 @@ QUOTE_WINDOW = 3
 # longest tool result kept in the prompt
 OBS_CHARS = 1500
 
+# the equivalents tool: "or equivalent", "or equal", "or better" (and French)
+RE_OR_EQUIV = re.compile(
+    r"or\s+(?:an?\s+)?(?:approved\s+)?equivalent"
+    r"|or\s+(?:an?\s+)?equal\b|or\s+better\b|or\s+comparable\b"
+    r"|ou\s+(?:l['’])?équivalent|ou\s+(?:un\s+)?équivalent"
+    r"|\bequivalent\s+(?:product|model|item)s?\b", re.I)
+
+# the equivalents tool: "equivalent to" written before the brand
+RE_EQUIV_TO = re.compile(r"equivalent\s+to\b|équivalent\s+à\b", re.I)
+
+# the equivalents tool: a clause for every brand name ("for reference only")
+RE_DOC_CLAUSE = re.compile(
+    r"(?:any|all|each|wherever|where|whenever)\b[^.\n]{0,80}"
+    r"\b(?:brand|trade)\s*names?\b[^.\n]{0,120}\bequivalent\b"
+    r"|\bbrand\s*names?\b[^.\n]{0,60}\bfor\s+reference\s+only\b"
+    r"|\bno\s+intention\s+to\s+restrict\b[^.\n]{0,80}\bequivalent\b"
+    r"|\breference\s+to\s+a\s+(?:brand|trade)\s*name\b[^.\n]{0,120}"
+    r"\bequivalent\b", re.I)
+
 
 class TenderText:
     """The tender's documents, line by line, with bidders' questions marked."""
@@ -126,8 +145,8 @@ class TenderText:
 
     def equivalents(self):
         """Tool: every sentence accepting an equivalent product."""
-        pats = (brands.RE_OR_EQUIV, brands.RE_DOC_CLAUSE,
-                brands.RE_EQUIV_CLAUSE, brands.RE_EQUIV_TO)
+        pats = (RE_OR_EQUIV, RE_DOC_CLAUSE, brands.RE_EQUIV_CLAUSE,
+                RE_EQUIV_TO)
         hits = []
         for doc, lines in self.docs.items():
             for i, line in enumerate(lines):

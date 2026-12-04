@@ -1,9 +1,10 @@
 """
 M2 SPEC AUDITOR - is a brand required without "or equivalent" in ONE
-tender? The rules (tools/brands.py) find the names and clear those the text
-accepts an equivalent for; the local model (Gemma, on this computer) letters
-the rest; the M2 agent (agents/m2_agent.py) checks its findings and the
-names it left open. Each finding leaves with its quoted line, checked
+tender? The rules (tools/brands.py) find the names and clear them all when
+the Equivalent Products clause is there; the local model (Gemma, on this
+computer) says what each line speaking of an equivalent covers - code clears
+the names on those lines - then letters the rest; the M2 agent
+(agents/m2_agent.py) checks its findings and the names it left open. Each finding leaves with its quoted line, checked
 against the document.
 
     from agents.m2_spec_auditor import audit
@@ -11,6 +12,8 @@ against the document.
 """
 
 
+
+import re
 
 from agents.evidence import Evidence, Finding
 from tools import names
@@ -39,6 +42,40 @@ LOCAL_BEFORE, LOCAL_AFTER = 3, 2
 
 # Room for the local model's reasoning and its answer (1,200 cut answers short).
 LOCAL_ROOM = 4000
+
+# What a line speaking of an equivalent may cover, in words for the case.
+SCOPES = {"lines": "its line(s)", "table": "its table",
+          "tender": "the whole tender"}
+
+# A negation in the quote: words that refuse cannot accept an equivalent.
+RE_NEGATION = re.compile(r"\b(?:no|not|cannot|never|without|nor|aucune?|pas)\b"
+                         r"|n['’]", re.I)
+
+# A whole-tender quote must speak of brands or products.
+RE_PRODUCT_WORD = re.compile(
+    r"\b(?:brand|trade\s*name|manufacturer|make|product|item|model|marque"
+    r"|produit|fabricant|article)s?\b", re.I)
+
+# Defence's definition of equivalent standards: never a whole-tender clearance.
+RE_STANDARD_DEFINITION = re.compile(
+    r"\bstandards?\b|\bnormes?\b|substitutes\s+and\s+alternatives", re.I)
+
+# The local model's answer: what each of those lines covers.
+SCOPE_SCHEMA = {
+    "type": "object", "required": ["phrases"],
+    "properties": {"phrases": {"type": "array", "items": {
+        "type": "object", "required": ["id", "scope", "quote"],
+        "properties": {
+            "id": {"type": "integer"},
+            "scope": {"type": "string", "enum": list(SCOPES) + ["none"]},
+            "lines": {"type": "array", "items": {"type": "integer"}},
+            "quote": {"type": "string"}}}}}}
+
+# Lines speaking of an equivalent per local-model call.
+SCOPE_BATCH = 8
+
+# Lines shown above and below: "or equivalent" often closes an item's lines.
+SCOPE_BEFORE, SCOPE_AFTER = 6, 2
 
 
 class AgentUnavailable(RuntimeError):
@@ -71,7 +108,9 @@ def run_level1(reference, online=False, agent=False, trace=None, title="",
     trace = [] if trace is None else trace
     l1 = brands.brands_without_equivalent(reference)
     trace.append(f"rules: {len(l1.get('ok', []))} name(s) cleared by the "
-                 f"text, {len(l1.get('unresolved', []))} left open")
+                 f"Equivalent Products clause, "
+                 f"{len(l1.get('unresolved', []))} left open")
+    l1 = scope_pass(reference, l1, trace)
     l1 = local_pass(reference, l1, title, trace)
     if l1.get("unresolved") and not agent:
         trace.append("names left open stay open - neither a finding nor a "
@@ -86,6 +125,118 @@ def run_level1(reference, online=False, agent=False, trace=None, title="",
         else:
             trace.append("--agent asked but no LLM key is set - rules only")
     return l1
+
+
+def equivalence_phrases(text):
+    """(document, line) of each line speaking of an equivalent; one shown
+    within the lines around the previous one is not asked again."""
+    out = []
+    for doc, lines in text.docs.items():
+        last = -SCOPE_AFTER - 1
+        for i in brands.equivalence_lines(lines, text.bidder[doc]):
+            if i > last + SCOPE_AFTER:
+                out.append((doc, i))
+                last = i
+    return out
+
+
+def scope_prompt(text, batch):
+    """Each line speaking of an equivalent, whether it is in a table, and the
+    lines around it (those speaking of one marked)."""
+    parts = ["Lines that speak of an equivalent:"]
+    for k, (doc, i) in batch:
+        lines = text.docs[doc]
+        table = " [in a table]" if documents.table_range(lines, i) else ""
+        parts.append(f"\nid {k}: {doc} line {i + 1}{table}")
+        for j in range(max(0, i - SCOPE_BEFORE),
+                       min(len(lines), i + SCOPE_AFTER + 1)):
+            mark = ">" if j == i or (j > i and brands.RE_EQUIV_WORDS.search(
+                lines[j]) and not text.bidder[doc][j]) else " "
+            parts.append(f" {mark}{j + 1}: "
+                         f"{m2_agent._squash(lines[j])[:200]}")
+    return "\n".join(parts)
+
+
+def covered(text, doc, i, answer, rows):
+    """The (document, line) pairs one answer covers, "tender", or None with
+    the reason it is refused."""
+    lines = text.docs[doc]
+    lo, hi = max(0, i - SCOPE_BEFORE), min(len(lines), i + SCOPE_AFTER + 1)
+    quote = documents._norm_quote(answer.get("quote"))
+    if len(quote) < 4 or quote not in documents._norm_quote(
+            " ".join(lines[lo:hi])):
+        return None, "quote not in the lines shown"
+    if RE_NEGATION.search(answer["quote"]):
+        return None, "the quote refuses"
+    scope = answer["scope"]
+    if scope == "lines":
+        nums = [n for n in answer.get("lines") or [] if lo < n <= hi]
+        return {(doc, n) for n in nums or [i + 1]}, ""
+    if scope == "tender":
+        near = any(d == doc and abs(n - (i + 1)) <= 1
+                   for r in rows for d, n in r["at"])
+        if near or documents.table_range(lines, i):
+            return None, "whole tender said of a line next to an item"
+        if not RE_PRODUCT_WORD.search(answer["quote"]):
+            return None, "whole tender said of words about no product"
+        if RE_STANDARD_DEFINITION.search(answer["quote"]):
+            return None, "whole tender said of the definition of standards"
+        return "tender", ""
+    span = documents.table_range(lines, i)
+    if span is None:
+        return None, "no table marked around the line"
+    return {(doc, n + 1) for n in range(*span)}, ""
+
+
+def scope_pass(reference, l1, trace):
+    """The local model says what each line speaking of an equivalent
+    covers; code clears the names on the lines it covers."""
+    rows = l1.get("unresolved", [])
+    if not rows:
+        return l1
+    text = m2_agent.TenderText(reference)
+    phrases = list(enumerate(equivalence_phrases(text), 1))
+    if not phrases:
+        trace.append("no line speaks of an equivalent")
+        return l1
+    answers = {}
+    try:
+        for s in range(0, len(phrases), SCOPE_BATCH):
+            batch = phrases[s:s + SCOPE_BATCH]
+            reply = local_llm.ask_json(
+                prompts.M2_SCOPE, scope_prompt(text, batch),
+                cache_only=llm.offline(), schema=SCOPE_SCHEMA,
+                num_predict=LOCAL_ROOM)
+            ids = {k for k, _ in batch}
+            answers.update({a.get("id"): a for a in reply.get("phrases", [])
+                            if a.get("id") in ids})
+    except local_llm.Unavailable as e:
+        trace.append(f"local model: {e} - equivalence lines not read")
+        return l1
+    cleared, refused = {}, []
+    for k, (doc, i) in phrases:
+        a = answers.get(k) or {}
+        if a.get("scope") not in SCOPES:
+            continue
+        lines, why = covered(text, doc, i, a, rows)
+        if why:
+            refused.append(f"{doc} line {i + 1}: {why}")
+            continue
+        for r in rows:
+            if r["id"] not in cleared and (lines == "tender" or any(
+                    tuple(x) in lines for x in r["at"])):
+                cleared[r["id"]] = dict(
+                    r, status="OK_EQUIV_" + a["scope"].upper(),
+                    qualified_at=f"{doc} line {i + 1}",
+                    decided_by=f"the local model: an equivalent is accepted "
+                               f"for {SCOPES[a['scope']]} ('{a['quote'][:80]}"
+                               f"', {doc} line {i + 1})")
+    trace.append(f"local model ({local_llm.model()}): {len(phrases)} line(s) "
+                 f"speak of an equivalent -> {len(cleared)} name(s) cleared, "
+                 f"{len(refused)} answer(s) refused")
+    trace.extend("  refused " + x for x in refused[:5])
+    return dict(l1, ok=l1.get("ok", []) + list(cleared.values()),
+                unresolved=[r for r in rows if r["id"] not in cleared])
 
 
 def local_prompt(text, title, batch):
@@ -319,7 +470,6 @@ def _slim_l1(l1):
     return {"findings": len(l1.get("findings", [])),
             "ok": len(l1.get("ok", [])),
             "unresolved": len(l1.get("unresolved", [])),
-            "blanket_clause": l1.get("blanket_clause"),
             "agent": l1.get("agent")}
 
 

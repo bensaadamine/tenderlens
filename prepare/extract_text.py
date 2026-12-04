@@ -41,7 +41,7 @@ import shutil
 import sys
 import zipfile
 from tools import paths
-from tools.documents import DOCLING_MARK
+from tools.documents import DOCLING_MARK, TABLE_END, TABLE_START
 
 csv.field_size_limit(10_000_000)
 
@@ -160,14 +160,16 @@ LONGEST_LINE = 200
 
 def _block_lines(item):
     """One block Docling found, as our lines: a heading starts with #, a
-    table gives one cell per line, a long paragraph is cut at its sentence
-    ends."""
+    table gives one cell per line between its start and end marks, a long
+    paragraph is cut at its sentence ends."""
     from docling_core.types.doc import DocItemLabel
     cells = getattr(getattr(item, "data", None), "table_cells", None)
     if cells is not None:
         cells = sorted(cells, key=lambda c: (c.start_row_offset_idx,
                                              c.start_col_offset_idx))
-        return [" ".join(c.text.split()) for c in cells if c.text.strip()]
+        return ([TABLE_START]
+                + [" ".join(c.text.split()) for c in cells if c.text.strip()]
+                + [TABLE_END])
     text = " ".join((getattr(item, "text", "") or "").split())
     if not text:
         return []

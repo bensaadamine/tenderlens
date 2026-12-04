@@ -320,6 +320,67 @@ def main():
           and all(r["decided_by"] for r in l1["ok"] + l1["findings"]
                   + l1["unresolved"] + l1["dropped"]))
 
+    # ---- M2: the local model says what each equivalence line covers
+    from tools.documents import DOCLING_MARK
+    lines = [DOCLING_MARK, "# 1. SEATING",
+             "Seats: Recaro model X400 or equivalent",
+             "Mirror: Bostrom model B200", "# 2. PUMPS", "[table]",
+             "Flygt CS222", "Grundfos CR32", "Or equivalent for every item",
+             "[end of table]", "# 3. LIGHTS", "Lights: Whelen L1 or better",
+             "Beacon: Federal Signal F9", "# 4. GENERAL",
+             "Brand names are for reference only",
+             "No equivalent will be accepted"]
+    at = {"Recaro": 3, "Bostrom": 4, "Flygt": 7, "Grundfos": 8,
+          "Whelen": 12, "Federal": 13}
+    rows = [{"id": i, "brand": b, "at": [("d.txt", n)]}
+            for i, (b, n) in enumerate(at.items(), 1)]
+    m2s.m2_agent.TenderText = lambda ref: type(
+        "T", (), {"docs": {"d.txt": lines},
+                  "bidder": {"d.txt": [False] * len(lines)}})()
+
+    def scope(answers):
+        """scope_pass with the local model's answers given."""
+        local_llm.ask_json = lambda *a, **k: {"phrases": answers}
+        try:
+            trace = []
+            l1 = m2s.scope_pass("ref", {"ok": [], "unresolved": rows}, trace)
+        finally:
+            local_llm.ask_json = real_ask
+        return ({r["brand"]: r["status"] for r in l1["ok"]},
+                [r["brand"] for r in l1["unresolved"]], trace)
+
+    ok, open_, trace = scope([
+        {"id": 1, "scope": "lines", "lines": [3], "quote": "or equivalent"},
+        {"id": 2, "scope": "table", "quote": "Or equivalent for every item"},
+        {"id": 3, "scope": "lines", "lines": [12], "quote": "or better"},
+        {"id": 4, "scope": "tender",
+         "quote": "No equivalent will be accepted"}])
+    check("equivalence lines: lines and a marked table clear the names they "
+          "cover; a quote that refuses is refused",
+          ok == {"Recaro": "OK_EQUIV_LINES", "Flygt": "OK_EQUIV_TABLE",
+                 "Grundfos": "OK_EQUIV_TABLE", "Whelen": "OK_EQUIV_LINES"}
+          and open_ == ["Bostrom", "Federal"]
+          and "1 answer(s) refused" in trace[0])
+    ok, open_, trace = scope([
+        {"id": 1, "scope": "tender", "quote": "or equivalent"},
+        {"id": 3, "scope": "section", "quote": "or better"},
+        {"id": 4, "scope": "tender", "quote": "for reference only"}])
+    check("equivalence lines: 'whole tender' said of an item's line, or of "
+          "words about no product, is refused; no section scope",
+          ok == {} and len(open_) == 6 and "2 answer(s) refused" in trace[0])
+    ok, open_, trace = scope([
+        {"id": 4, "scope": "tender",
+         "quote": "Brand names are for reference only"}])
+    check("equivalence lines: a general statement on brands clears every "
+          "name", len(ok) == 6 and set(ok.values()) == {"OK_EQUIV_TENDER"})
+    lines[14] = ("Substitutes and alternatives that are equivalent in "
+                 "product or a standard will be considered")
+    ok, open_, trace = scope([
+        {"id": 4, "scope": "tender", "quote": lines[14]}])
+    check("equivalence lines: the definition of equivalent standards never "
+          "clears the whole tender", ok == {} and len(open_) == 6)
+    m2s.m2_agent.TenderText = real_text
+
     print(f"\n{FAILS} failure(s)")
     sys.exit(1 if FAILS else 0)
 

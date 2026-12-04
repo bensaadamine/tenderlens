@@ -1,8 +1,9 @@
 """
 BRANDS - the rules of level 1 for ONE tender: the brand-like names in the
-requirements (CFTA art. 509), and those the text itself clears because it
-accepts an equivalent. The names left open are lettered by the local model,
-then the M2 agent (agents/m2_spec_auditor.py).
+requirements (CFTA art. 509), those Canada's Equivalent Products clause
+clears, and the lines that speak of an equivalent. The local model says what
+each of those lines covers, then letters the names left open; the M2 agent
+checks its findings (agents/m2_spec_auditor.py).
 """
 
 
@@ -81,47 +82,16 @@ RE_MAKE_CONTEXT = re.compile(
     r"trade name|trademark|model|part number|p/?n|oem|supplier of|"
     r"produced by|marque|fabricant|modèle)\b", re.I)
 
-# "or equivalent", "or equal", "or better" (and French).
-RE_OR_EQUIV = re.compile(
-    r"or\s+(?:an?\s+)?(?:approved\s+)?equivalent"
-    r"|or\s+(?:an?\s+)?equal\b|or\s+better\b|or\s+comparable\b"
-    r"|ou\s+(?:l['’])?équivalent|ou\s+(?:un\s+)?équivalent"
-    r"|\bequivalent\s+(?:product|model|item)s?\b", re.I)
-
-# "equivalent to" written before the brand.
-RE_EQUIV_TO = re.compile(r"equivalent\s+to\b|équivalent\s+à\b", re.I)
-
-# Equivalents accepted in other words: clears every brand of the tender.
-RE_EQUIV_ACCEPTED = re.compile(
-    r"(?<!\bno\s)(?<!\bnot\s)\bequivalents?\b[^.?\n]{0,80}"
-    r"\b(?:will|shall|may)\s+be\s+(?:accepted|considered)"
-    r"|\b(?:products?|items?|equipment)\s+(?:that|which)\s+meets?\s+the\s+same"
-    r"\s+(?:technical|specifications?)"
-    r"|\béquivalents?\b[^.?\n]{0,80}\bseront\s+(?:acceptée?s|considérée?s)",
-    re.I)
+# Words saying an equivalent may be offered: the local model reads these lines.
+RE_EQUIV_WORDS = re.compile(
+    r"equivalen|équivalen|\bor\s+(?:an?\s+)?equal\b|\bor\s+better\b"
+    r"|\bor\s+comparable\b|\bfor\s+reference\s+only\b", re.I)
 
 
-# The defence definition of "equivalent": NOT a clearance.
-RE_DEFENCE_DEFINITION = re.compile(r"substitutes\s+and\s+alternatives", re.I)
-
-
-def accepts_equivalents(text):
-    """Does the buyer accept equivalents in other words than "or
-    equivalent"? Bidders' questions are skipped."""
-    lines = text.splitlines()
-    return any(RE_EQUIV_ACCEPTED.search(line)
-               and not RE_DEFENCE_DEFINITION.search(line)
-               for line, asked in zip(lines, question_mask(lines))
-               if not asked)
-
-# A clause covering every brand name ("brand names are for reference only").
-RE_DOC_CLAUSE = re.compile(
-    r"(?:any|all|each|wherever|where|whenever)\b[^.\n]{0,80}"
-    r"\b(?:brand|trade)\s*names?\b[^.\n]{0,120}\bequivalent\b"
-    r"|\bbrand\s*names?\b[^.\n]{0,60}\bfor\s+reference\s+only\b"
-    r"|\bno\s+intention\s+to\s+restrict\b[^.\n]{0,80}\bequivalent\b"
-    r"|\breference\s+to\s+a\s+(?:brand|trade)\s*name\b[^.\n]{0,120}"
-    r"\bequivalent\b", re.I)
+def equivalence_lines(lines, asked):
+    """The lines that speak of an equivalent, bidders' questions skipped."""
+    return [i for i, line in enumerate(lines)
+            if not asked[i] and RE_EQUIV_WORDS.search(line)]
 
 # Generic words after a name (model, series, part no.) are not part of it.
 RE_NAME_TAIL = re.compile(
@@ -326,56 +296,6 @@ RE_WEAK_LINE = re.compile(
     r"table\s+of\s+contents|\.pdf|\.docx?|\.xlsx?)\b", re.I)
 
 
-def _brand_pattern(brand):
-    """The brand as a whole word (a hyphen after it still counts)."""
-    return re.compile(r"(?<![\w-])" + re.escape(brand) + r"(?!\w)", re.I)
-
-
-# "or equivalent" ending a line: the PDF may print it above the brand.
-RE_EQUIV_TAIL = re.compile(
-    r"(?:or\s+(?:an?\s+)?(?:approved\s+)?(?:equivalent|equal)|"
-    r"ou\s+(?:l['’]\s*)?(?:un\s+)?équivalent)\s*[.;]?\s*$", re.I)
-
-
-def _tail_moved_up(text, m, lines_up=4):
-    """Did the PDF print this sentence's "or equivalent" a few lines
-    above the brand?"""
-    ls = text.rfind("\n", 0, m.start()) + 1
-    le = text.find("\n", m.end())
-    rest = text[m.end():le if le >= 0 else len(text)]
-    if re.search(r"[.;!?]\s*$", rest):
-        return False
-    above = text[max(0, ls - 600):ls].split("\n")
-    seen = 0
-    for line in reversed(above):
-        t = line.strip()
-        if not t or re.fullmatch(r"[\d.()a-z]{1,8}", t):
-            continue
-        seen += 1
-        if t[:1].islower() and RE_EQUIV_TAIL.search(t):
-            return True
-        if seen >= lines_up:
-            break
-    return False
-
-
-def _qualified_anywhere(docs, brand, window, window_before):
-    """Does the tender accept an equivalent for this brand anywhere?
-    Read on the raw text, not only the candidates."""
-    pat = _brand_pattern(brand)
-    for d in docs:
-        text = d["text"]
-        for m in pat.finditer(text):
-            after = text[m.end():m.end() + window]
-            before = text[max(0, m.start() - window_before):m.start()]
-            if RE_OR_EQUIV.search(after) or RE_EQUIV_TO.search(before):
-                return f"{d['document']} offset {m.start()}"
-            if _tail_moved_up(text, m):
-                return f"{d['document']} offset {m.start()} (sentence end " \
-                       f"printed above the brand)"
-    return None
-
-
 def _evidence_rank(occ):
     """Scores a line: is the brand specified here or only mentioned?
     Used to pick the best quote."""
@@ -394,54 +314,26 @@ def _evidence_rank(occ):
     return score
 
 
-# Who cleared a name, in words for the case page.
-CLEARED_BY = {
-    "OK": "rule: an equivalent is accepted",
-    "OK_BLANKET_CLAUSE": "rule: a clause accepts equivalents for the whole "
-                         "document",
-    "OK_EQUIV_PRODUCTS_CLAUSE": "rule: the Equivalent Products clause",
-}
-
-# Characters read after and before a mention for "or equivalent".
-WINDOW, WINDOW_BEFORE = 200, 80
-
-
-def _text_clearance(docs, name, blanket, equiv_clause):
-    """The first reason the text clears this name, else None: "or
-    equivalent" near it, then a clause for the whole tender."""
-    qualified = _qualified_anywhere(docs, name, WINDOW, WINDOW_BEFORE)
-    if qualified:
-        return {"status": "OK", "qualified_at": qualified}
-    if blanket:
-        return {"status": "OK_BLANKET_CLAUSE"}
-    if equiv_clause:
-        return {"status": "OK_EQUIV_PRODUCTS_CLAUSE"}
-    return None
-
-
 def brands_without_equivalent(reference):
-    """Level 1 for ONE tender -> ok (cleared by the text) and unresolved
-    (for the local model), each name at its best line with an id."""
+    """Level 1 for ONE tender -> ok (cleared by the Equivalent Products
+    clause) and unresolved (for the local model), each name at its best line
+    with an id and every line it is on."""
     docs = tender_documents(reference)
     if not docs:
         return {"reference": reference, "error": "no extracted text found",
                 "documents": 0, "findings": [], "ok": [], "unresolved": [],
                 "dropped": []}
-    blanket = False
-    equiv_clause = False
+    equiv_clause = any(RE_EQUIV_CLAUSE.search(d["text"]) for d in docs)
     per_brand = {}
     for d in docs:
         text = d["text"]
-        clause = bool(RE_DOC_CLAUSE.search(text)) or accepts_equivalents(text)
-        blanket = blanket or clause
-        equiv_clause = equiv_clause or bool(RE_EQUIV_CLAUSE.search(text))
         view = amendment_view(text) if is_amendment(d) else \
             requirement_view(text)
         for c in _candidates(view):
             b = per_brand.setdefault(c["name"].lower(),
                                      {"name": c["name"], "hits": []})
             b["hits"] += [dict(occ, document=d["document"],
-                               category=d["category"], blanket_clause=clause)
+                               category=d["category"])
                           for occ in c["occurrences"]]
     ok, unresolved = [], []
     for n, b in enumerate(per_brand.values(), 1):
@@ -457,14 +349,13 @@ def brands_without_equivalent(reference):
             "locations": [f"{h['document']} p.{h['page']} l.{h['line_no']}"
                           for h in sorted(hits, key=lambda h: (h["document"],
                                                                h["page"]))],
-            "blanket_clause": best["blanket_clause"],
+            "at": sorted({(h["document"], h["line_no"]) for h in hits}),
         }
-        clear = _text_clearance(docs, b["name"], blanket, equiv_clause)
-        if clear:
-            row.update(clear, decided_by=CLEARED_BY[clear["status"]])
-            ok.append(row)
+        if equiv_clause:
+            ok.append(dict(row, status="OK_EQUIV_PRODUCTS_CLAUSE",
+                           decided_by="rule: the Equivalent Products clause"))
         else:
             unresolved.append(dict(row, decided_by="the rules leave it open"))
     return {"reference": reference, "documents": len(docs),
-            "blanket_clause": blanket, "equiv_products_clause": equiv_clause,
+            "equiv_products_clause": equiv_clause,
             "findings": [], "ok": ok, "unresolved": unresolved, "dropped": []}

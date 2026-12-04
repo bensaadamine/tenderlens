@@ -6,6 +6,7 @@ reads a tender goes through here:
                                      (data/text/<category>/<ref>__*.txt)
     scope_mask / requirement_view    which lines are the requirements section,
                                      read from the headings like a switch
+    table_range                      the table a line is in (Docling's marks)
     question_mask(lines)             which lines are a bidder speaking (Q&A)
     is_amendment / amendment_view    an amendment, reduced to what the buyer
                                      changes or answers
@@ -142,6 +143,22 @@ def scope_mask(body):
     if not found:
         return [True] * len(body), "whole"
     return mask, "section"
+
+
+# A table read by Docling starts and ends with these lines.
+TABLE_START, TABLE_END = "[table]", "[end of table]"
+
+
+def table_range(lines, i):
+    """(first, last + 1) of the table line i is in, from Docling's table
+    marks; None outside a table or in a text without marks."""
+    start = next((k for k in range(i, -1, -1)
+                  if lines[k] in (TABLE_START, TABLE_END)), None)
+    if start is None or lines[start] != TABLE_START:
+        return None
+    end = next((k for k in range(i, len(lines)) if lines[k] == TABLE_END),
+               None)
+    return None if end is None else (start, end + 1)
 
 
 def tender_documents(reference, text_dir=None):
