@@ -105,12 +105,6 @@ def main():
           and "REQUIREMENT" in pages[1].upper())
     check("PDF: a blank page is left alone", not pages[2].strip()
           and x.page_count(text) == 3)
-    check("read again with --upgrade: only what was read the old way",
-          x.needs_upgrade("pdf", "text page\x0c\x0c")
-          and not x.needs_upgrade("pdf", text)
-          and x.needs_upgrade("xlsx", "Item\nPump")
-          and not x.needs_upgrade("xlsx", "[sheet: A]\nItem")
-          and not x.needs_upgrade("pdf", x.DOCLING_MARK + "\n\x0c\x0c"))
 
     print(f"\n{FAILS} failure(s)")
     return 1 if FAILS else 0
