@@ -29,7 +29,7 @@ The gate (`pipeline/one_tender.py`, decision 33) decides before anything is read
 - `no_contract_reason`: a cancelled tender, a request for information or for a supply arrangement cannot lead to a contract; an open tender not yet.
 - `has_documents`: a tender without documents is not read.
 
-The download (`prepare/fetch_docs.py`) uses the first two, so it never fetches documents the gate would not read (open tenders are fetched: they may be awarded later).
+The download (`prepare/fetch_docs.py`) uses the first two, so it fetches only the documents the gate can read now; a tender still open is fetched by the update that follows its closing.
 
 ## Tools
 None external. The usual window per method (`method_windows`) is computed once over the whole feed.

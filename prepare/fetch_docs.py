@@ -3,10 +3,11 @@ TENDER DOCUMENTS - download the attachments of every tender in the families
 named.
 
 Read: goods (*GD) with a UNSPSC code and an attachment on
-canadabuys.canada.ca (attachments elsewhere are behind a login), except
-those the gate never reads: advance contract award notices, and tenders
-that cannot lead to a contract (cancelled, requests for information or
-supply arrangement). Open tenders are read: they may be awarded later. The server
+canadabuys.canada.ca (attachments elsewhere are behind a login), and only
+those the gate can read now: not advance contract award notices, not
+tenders that cannot lead to a contract (cancelled, requests for information
+or supply arrangement), and not tenders still open - their documents are
+fetched by the update that follows their closing, with every amendment. The server
 calls every file application/octet-stream, so each one is identified by its
 first bytes and renamed to match; an HTML login page is dropped. A URL
 already in the manifest with its file on disk is never downloaded again, so
@@ -194,9 +195,7 @@ def scan(families):
         for row in csv.DictReader(f):
             if not categories(row.get(C["category"])) & GOODS:
                 continue
-            why = m1_screener.no_contract_reason(row)
-            if m1_screener.is_acan(row) or (
-                    why and why != m1_screener.STILL_OPEN):
+            if m1_screener.is_acan(row) or m1_screener.no_contract_reason(row):
                 continue
             u = first_unspsc(row.get(C["unspsc"]))
             if not u or u[:4] not in families:
